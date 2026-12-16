@@ -1102,6 +1102,7 @@ export class Game {
   private drawKnight(b: Body, opts: {
     body: string; eyes: string; sword: string; boss?: boolean;
     slashProgress: number; flash: boolean; telegraph?: boolean; phase2?: boolean;
+    swordLen?: number;
   }): void {
     const c = this.ctx;
     const cx = centerX(b);
@@ -1157,7 +1158,7 @@ export class Game {
       : windUp + Math.sin(this.time * 2.2) * 0.06;
     const handX = 8;
     const handY = -38;
-    const swordLen = opts.boss ? 46 : 38;
+    const swordLen = opts.swordLen ?? (opts.boss ? 46 : 38);
     c.strokeStyle = bodyColor;
     c.lineWidth = 5;
     c.beginPath(); c.moveTo(4, -42); c.lineTo(handX, handY); c.stroke();
@@ -1170,13 +1171,50 @@ export class Game {
     c.restore();
   }
 
+  /**
+   * Slash-reach indicator: a faint band showing exactly how far the
+   * normal attack hits in the facing direction. It uses the real
+   * hitbox (stats.slashRange), so Long Blade visibly extends it by 40%
+   * — in the prep room too, the moment the pedestal is chosen.
+   */
+  private drawSlashRangeIndicator(): void {
+    const c = this.ctx;
+    const p = this.player;
+    const range = this.stats.slashRange;
+    const startX = p.facing === 1 ? p.x + p.w - 6 : p.x + 6;
+    const endX = startX + p.facing * range;
+    const x = Math.min(startX, endX);
+    const y = p.y - 12;
+    const h = p.h + 24;
+    const active = this.slashTimer > 0;
+    c.save();
+    c.fillStyle = active ? "rgba(160,220,255,0.22)" : "rgba(160,220,255,0.07)";
+    c.fillRect(x, y, range, h);
+    c.strokeStyle = active ? "rgba(190,235,255,0.9)" : "rgba(160,220,255,0.4)";
+    c.lineWidth = active ? 2 : 1.5;
+    c.setLineDash([5, 4]);
+    c.strokeRect(x, y, range, h);
+    c.setLineDash([]);
+    // Bright end tick = the furthest point the slash can hit.
+    c.strokeStyle = active ? "#eaf7ff" : "rgba(190,235,255,0.85)";
+    c.lineWidth = 3;
+    c.beginPath();
+    c.moveTo(endX, y);
+    c.lineTo(endX, y + h);
+    c.stroke();
+    c.restore();
+  }
+
   private drawPlayer(): void {
+    this.drawSlashRangeIndicator();
     const blink = this.iframes > 0 && this.dashTimer <= 0 && Math.floor(this.time * 16) % 2 === 0;
     if (blink && this.playerHp > 0) this.ctx.globalAlpha = 0.45;
     const slashProgress = this.slashTimer > 0 ? 1 - this.slashTimer / 0.14 : 0;
     this.drawKnight(this.player, {
       body: "#cfd6e8", eyes: "#10101c", sword: "#f2f5ff",
       slashProgress, flash: this.playerFlash > 0,
+      // Sword visual grows with Long Blade (+40% range) to match the hitbox.
+      swordLen: 38 * (this.stats.slashRange / 58),
     });
     this.ctx.globalAlpha = 1;
     if (this.potionChannel > 0) {
