@@ -144,6 +144,10 @@ describe("entry path: prep -> fight -> learning -> prep", () => {
     expect(g.screen).toBe("learning");
     expect(g.generation).toBe(2);
     expect(g.learning.observations.length).toBeGreaterThan(0);
+    // Move-prediction logging ran during the fight and is reported.
+    expect(g.learning.prediction.totalSamples).toBeGreaterThan(0);
+    expect(g.predictionDataset.length).toBe(g.learning.prediction.totalSamples);
+    expect(g.learning.prediction.insight.length).toBeGreaterThan(0);
 
     // Enter returns to the prep room with the loadout kept for editing.
     keyDown("Enter");

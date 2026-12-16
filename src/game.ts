@@ -20,6 +20,23 @@ import {
   type AttemptHabits,
   type BossMoveId,
 } from "./habits";
+import { Mlp } from "./mlp";
+import {
+  ACTION_CLASSES,
+  ActionLogger,
+  FEATURE_COUNT,
+  PREDICTION_MIN_SAMPLES,
+  PREDICTION_STORAGE_KEY,
+  SAMPLE_INTERVAL_SEC,
+  appendSamples,
+  extractFeatures,
+  parsePredictionStore,
+  serializePredictionStore,
+  trainAndEvaluate,
+  type ActionClass,
+  type ActionSample,
+  type PredictionSummary,
+} from "./predictor";
 import {
   applyLoadout,
   isValidLoadout,
@@ -60,11 +77,41 @@ interface Particle {
 }
 
 interface SaveData {
+  version: 2;
   genome: Genome;
   generation: number;
   wins: number;
   attempts: number;
   lastHabits: AttemptHabits | null;
+}
+
+/**
+ * Parse a saved game, migrating the pre-MLP format (no version field)
+ * forward without wiping the boss: genome/generation/wins/attempts
+ * and last habits all carry over; prediction data lives in its own
+ * versioned key (see predictor.ts).
+ */
+export function parseSaveData(raw: string | null): SaveData | null {
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw) as Partial<Omit<SaveData, "version">> & {
+      version?: number;
+    };
+    if (!data.genome || typeof data.generation !== "number") return null;
+    if (data.version !== undefined && data.version !== 1 && data.version !== 2) {
+      return null;
+    }
+    return {
+      version: 2,
+      genome: { ...startingGenome(), ...data.genome },
+      generation: Math.max(1, Math.floor(data.generation)),
+      wins: data.wins ?? 0,
+      attempts: data.attempts ?? 0,
+      lastHabits: data.lastHabits ?? null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 const TELEGRAPH_SEC: Record<BossMoveId, number> = {
@@ -107,6 +154,14 @@ export class Game {
   private wins = 0;
   private attempts = 0;
   private lastHabits: AttemptHabits | null = null;
+
+  // Move prediction (MLP + baseline + logged dataset).
+  private predictionDataset: ActionSample[] = [];
+  private predictionModel: Mlp | null = null;
+  private lastPrediction: PredictionSummary | null = null;
+  private actionLogger: ActionLogger | null = null;
+  private fightTime = 0;
+  private predictionSampleTimer = 0;
 
   // Prep room.
   private selected: PowerUpId[] = [];
@@ -164,7 +219,12 @@ export class Game {
   private lockedLoadout: PowerUpId[] = [];
   private endingTimer = -1;
   private playerWonAttempt = false;
-  private learning: { result: EvolutionResult; observations: string[]; won: boolean } | null = null;
+  private learning: {
+    result: EvolutionResult;
+    observations: string[];
+    won: boolean;
+    prediction: PredictionSummary;
+  } | null = null;
   private sampleTimer = 0;
   private prevDashTimer = 0;
 
@@ -173,6 +233,7 @@ export class Game {
     if (!ctx) throw new Error("Canvas 2D context unavailable");
     this.ctx = ctx;
     this.loadSave();
+    this.loadPrediction();
     this.resetToPrep("Choose exactly 3 power-ups (walk to a pedestal and press F, or click it), then use the door.");
     this.bindInput();
   }
@@ -196,9 +257,17 @@ export class Game {
     this.wins = 0;
     this.attempts = 0;
     this.lastHabits = null;
+    // Prediction memory goes too: dataset, trained weights, baseline stats.
+    this.predictionDataset = [];
+    this.predictionModel = null;
+    this.lastPrediction = null;
+    this.actionLogger = null;
+    try { localStorage.removeItem(PREDICTION_STORAGE_KEY); } catch { /* blocked */ }
     this.save();
     this.resetToPrep("The boss's memory is wiped. Generation 1 awaits.");
-    this.onStatus("Boss memory wiped: genome, generation, wins and attempts reset.");
+    this.onStatus(
+      "Boss memory wiped: genome, generation, wins, attempts and move-prediction data reset.",
+    );
   }
 
   // ---- setup / persistence -------------------------------------------------
@@ -212,16 +281,13 @@ export class Game {
 
   private loadSave(): void {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const data = JSON.parse(raw) as Partial<SaveData>;
-      if (data.genome && typeof data.generation === "number") {
-        this.genome = { ...startingGenome(), ...data.genome };
-        this.generation = Math.max(1, Math.floor(data.generation));
-        this.wins = data.wins ?? 0;
-        this.attempts = data.attempts ?? 0;
-        this.lastHabits = data.lastHabits ?? null;
-      }
+      const data = parseSaveData(localStorage.getItem(STORAGE_KEY));
+      if (!data) return;
+      this.genome = data.genome;
+      this.generation = data.generation;
+      this.wins = data.wins;
+      this.attempts = data.attempts;
+      this.lastHabits = data.lastHabits;
     } catch {
       // Corrupt save: start fresh rather than crash.
     }
@@ -229,6 +295,7 @@ export class Game {
 
   private save(): void {
     const data: SaveData = {
+      version: 2,
       genome: this.genome,
       generation: this.generation,
       wins: this.wins,
@@ -236,6 +303,79 @@ export class Game {
       lastHabits: this.lastHabits,
     };
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch { /* storage full/blocked */ }
+  }
+
+  private loadPrediction(): void {
+    try {
+      const store = parsePredictionStore(
+        localStorage.getItem(PREDICTION_STORAGE_KEY),
+      );
+      this.predictionDataset = store.samples;
+      this.lastPrediction = store.lastSummary;
+      this.predictionModel = store.weights ? Mlp.deserialize(store.weights) : null;
+      if (
+        this.predictionModel &&
+        (this.predictionModel.inputSize !== FEATURE_COUNT ||
+          this.predictionModel.outputSize !== ACTION_CLASSES.length)
+      ) {
+        this.predictionModel = null; // stale architecture: retrain next attempt
+      }
+    } catch {
+      this.predictionDataset = [];
+      this.predictionModel = null;
+      this.lastPrediction = null;
+    }
+  }
+
+  private savePrediction(): void {
+    try {
+      localStorage.setItem(
+        PREDICTION_STORAGE_KEY,
+        serializePredictionStore({
+          version: 1,
+          samples: this.predictionDataset,
+          weights: this.predictionModel ? this.predictionModel.serialize() : null,
+          lastSummary: this.lastPrediction,
+        }),
+      );
+    } catch { /* storage full/blocked */ }
+  }
+
+  /** Current fight snapshot as MLP features (see predictor.ts list). */
+  private currentFeatures(): number[] {
+    const p = this.player;
+    return extractFeatures({
+      playerX: centerX(p),
+      bossX: centerX(this.boss),
+      arenaWidth: VIEW_W,
+      playerGrounded: p.grounded,
+      heightAboveFloor: FLOOR_Y - (p.y + p.h),
+      playerVx: p.vx,
+      playerVy: p.vy,
+      playerFacing: p.facing,
+      bossState: this.bossState,
+      bossMove: this.bossMove,
+      bossVx: this.boss.vx,
+      phase2: this.phase2,
+      playerHpFrac: this.playerHp / this.stats.maxHp,
+      bossHpFrac: this.bossHp / BOSS_MAX_HP,
+      potionsLeft: this.potions,
+      dashesLeft: this.dashesLeft,
+      playerHealing: this.potionChannel > 0,
+      loadout: this.lockedLoadout,
+    });
+  }
+
+  private recordPlayerAction(action: ActionClass): void {
+    if (this.screen !== "fight" || this.endingTimer >= 0) return;
+    this.actionLogger?.recordAction(action, this.fightTime);
+  }
+
+  /** Predicted next-action probabilities, once enough data exists. */
+  private predictedActionProbs(): number[] | undefined {
+    if (!this.predictionModel) return undefined;
+    if (this.predictionDataset.length < PREDICTION_MIN_SAMPLES) return undefined;
+    return this.predictionModel.predictProbs(this.currentFeatures());
   }
 
   private bindInput(): void {
@@ -300,6 +440,9 @@ export class Game {
     this.decisionTimer = 0.8;
     this.projectiles = [];
     this.habits = emptyHabits(this.lockedLoadout);
+    this.actionLogger = new ActionLogger(this.attempts + 1);
+    this.fightTime = 0;
+    this.predictionSampleTimer = 0;
     this.endingTimer = -1;
     this.screen = "fight";
     this.setTaunt(tauntFor(this.lastHabits, this.generation), 3);
@@ -328,6 +471,7 @@ export class Game {
     }
 
     if (this.pressed.has("r") && this.screen === "fight" && this.endingTimer < 0) {
+      this.actionLogger = null;
       this.resetToPrep("Attempt abandoned. The boss learned nothing from that.");
       return;
     }
@@ -403,6 +547,7 @@ export class Game {
   private updatePlayer(dt: number): void {
     const p = this.player;
     const inFight = this.screen === "fight";
+    if (inFight && this.endingTimer < 0) this.fightTime += dt;
     const dead = inFight && this.playerHp <= 0;
     this.iframes = Math.max(0, this.iframes - dt);
     this.slashCooldown = Math.max(0, this.slashCooldown - dt);
@@ -429,6 +574,7 @@ export class Game {
       else if (this.playerHp >= this.stats.maxHp) this.say("Already at full HP.");
       else {
         this.potions -= 1;
+        this.recordPlayerAction("potion");
         this.potionChannel = 0.5;
         this.potionElapsed = 0;
         this.habits.potionsAttempted += 1;
@@ -451,6 +597,7 @@ export class Game {
       this.iframes = Math.max(this.iframes, 0.24);
       this.dashesLeft -= 1;
       if (inFight) {
+        this.recordPlayerAction(this.dashDir === 1 ? "dashRight" : "dashLeft");
         const h = this.habits;
         h.dashes += 1;
         const toward = Math.sign(centerX(this.boss) - centerX(p)) === this.dashDir;
@@ -469,11 +616,17 @@ export class Game {
       if (p.grounded) {
         p.vy = -645;
         p.grounded = false;
-        if (inFight) this.habits.jumps += 1;
+        if (inFight) {
+          this.habits.jumps += 1;
+          this.recordPlayerAction("jump");
+        }
       } else if (this.stats.canDoubleJump && !this.doubleJumpUsed) {
         p.vy = -600;
         this.doubleJumpUsed = true;
-        if (inFight) this.habits.doubleJumps += 1;
+        if (inFight) {
+          this.habits.doubleJumps += 1;
+          this.recordPlayerAction("jump");
+        }
         this.burst(centerX(p), p.y + p.h, "#9db4ff", 6);
       }
     }
@@ -487,6 +640,7 @@ export class Game {
       this.slashHitDone = false;
       if (inFight) {
         this.habits.slashes += 1;
+        this.recordPlayerAction("slash");
         this.maybeBossDodgeSlash();
       }
     }
@@ -517,6 +671,16 @@ export class Game {
       if (this.sampleTimer <= 0) {
         this.sampleTimer = 0.1;
         sampleDistance(h, Math.abs(centerX(this.boss) - centerX(p)));
+      }
+      // Move-prediction logging: snapshot every 0.2s, labelled by the
+      // next action within 0.35s (or "none" when the window expires).
+      if (this.actionLogger) {
+        this.actionLogger.tick(this.fightTime);
+        this.predictionSampleTimer -= dt;
+        if (this.predictionSampleTimer <= 0) {
+          this.predictionSampleTimer = SAMPLE_INTERVAL_SEC;
+          this.actionLogger.snapshot(this.currentFeatures(), this.fightTime);
+        }
       }
     }
   }
@@ -666,7 +830,23 @@ export class Game {
     this.genome = result.genome;
     this.generation = result.nextGeneration;
     this.lastHabits = this.habits;
-    this.learning = { result, observations, won: this.playerWonAttempt };
+    // Move prediction: score baseline + MLP on this attempt (held out,
+    // trained only on earlier attempts), then retrain on all data.
+    // Training happens here, between attempts — never during a fight.
+    this.actionLogger?.discardPending();
+    const attemptSamples = this.actionLogger?.samples ?? [];
+    this.actionLogger = null;
+    const trained = trainAndEvaluate(this.predictionDataset, attemptSamples);
+    this.predictionDataset = appendSamples(this.predictionDataset, attemptSamples);
+    this.predictionModel = trained.model;
+    this.lastPrediction = trained.summary;
+    this.savePrediction();
+    this.learning = {
+      result,
+      observations,
+      won: this.playerWonAttempt,
+      prediction: trained.summary,
+    };
     this.save();
     this.screen = "learning";
     this.onStatus(
@@ -758,6 +938,7 @@ export class Game {
                 (this.habits.durationSec > 8 &&
                   this.habits.groundTimeSec / Math.max(1, this.habits.durationSec) > 0.85) ||
                 !this.lockedLoadout.includes("doubleJump"),
+              predictedAction: this.predictedActionProbs(),
             }),
             Math.random,
           );
@@ -1555,7 +1736,7 @@ export class Game {
   private drawLearning(): void {
     const c = this.ctx;
     if (!this.learning) return;
-    const { result, observations, won } = this.learning;
+    const { result, observations, won, prediction } = this.learning;
     c.fillStyle = "rgba(6,6,12,0.72)";
     c.fillRect(0, 0, VIEW_W, VIEW_H);
     const panelW = 680;
@@ -1578,29 +1759,29 @@ export class Game {
     );
 
     c.textAlign = "left";
-    let y = 156;
+    let y = 150;
     c.fillStyle = "#ffffff";
     c.font = "bold 16px system-ui, sans-serif";
     c.fillText("What it noticed about you:", x + 42, y);
-    y += 26;
+    y += 24;
     c.font = "14.5px system-ui, sans-serif";
     c.fillStyle = "#c9c9e2";
-    for (const obs of observations.slice(0, 5)) {
+    for (const obs of observations.slice(0, 4)) {
       c.fillText(`•  ${obs}`, x + 52, y);
-      y += 23;
+      y += 21;
     }
-    y += 12;
+    y += 10;
     c.fillStyle = "#ffffff";
     c.font = "bold 16px system-ui, sans-serif";
     c.fillText(`How generation ${this.generation} changed:`, x + 42, y);
-    y += 26;
+    y += 24;
     c.font = "14.5px system-ui, sans-serif";
     if (result.changes.length === 0) {
       c.fillStyle = "#c9c9e2";
       c.fillText("•  Barely at all — you gave it little to learn from.", x + 52, y);
-      y += 23;
+      y += 21;
     }
-    for (const change of result.changes.slice(0, 5)) {
+    for (const change of result.changes.slice(0, 4)) {
       const up = change.after > change.before;
       c.fillStyle = up ? "#ffb84d" : "#8fd0ff";
       c.fillText(
@@ -1609,8 +1790,44 @@ export class Game {
       );
       c.fillStyle = "#a9a9c4";
       c.fillText(`— ${change.reason}`, x + 292, y);
-      y += 23;
+      y += 21;
     }
+
+    // Move prediction (MLP vs dumb baseline, held-out last attempt).
+    y += 10;
+    c.fillStyle = "#ffffff";
+    c.font = "bold 16px system-ui, sans-serif";
+    c.fillText("Move prediction:", x + 42, y);
+    y += 24;
+    c.font = "14.5px system-ui, sans-serif";
+    c.fillStyle = "#c9c9e2";
+    if (prediction.baselineAccuracy !== null && prediction.mlpAccuracy !== null) {
+      const basePct = Math.round(prediction.baselineAccuracy * 100);
+      const mlpPct = Math.round(prediction.mlpAccuracy * 100);
+      c.fillText(
+        `•  Last attempt: baseline ${basePct}% · MLP ${mlpPct}% ` +
+          `(${prediction.evalSamples} moments, ${prediction.totalSamples} logged)`,
+        x + 52,
+        y,
+      );
+    } else if (prediction.totalSamples < PREDICTION_MIN_SAMPLES) {
+      c.fillText(
+        `•  Still learning your moves: ${prediction.totalSamples}/${PREDICTION_MIN_SAMPLES} ` +
+          `moments logged before it predicts.`,
+        x + 52,
+        y,
+      );
+    } else {
+      c.fillText(
+        `•  ${prediction.totalSamples} moments logged — accuracy needs a ` +
+          `previous attempt to test honestly.`,
+        x + 52,
+        y,
+      );
+    }
+    y += 21;
+    c.fillText(`•  ${prediction.insight}`, x + 52, y);
+    y += 21;
 
     c.textAlign = "center";
     c.fillStyle = "#ffffff";

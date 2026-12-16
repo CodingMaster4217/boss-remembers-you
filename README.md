@@ -16,6 +16,10 @@ npm run dev
 
 Then open the URL Vite prints (usually http://localhost:5173).
 
+**Live version:** https://codingmaster4217.github.io/boss-remembers-you/ — hosted on
+GitHub Pages, auto-deployed by GitHub Actions on every push to `main` (tests + build run
+first; see `.github/workflows/deploy.yml`).
+
 > **Live Server will NOT work.** This is TypeScript + Vite, so the `.ts` files must be
 > compiled/served by Vite. Opening `index.html` directly or via VS Code Live Server gives a
 > blank page / module MIME errors. Always use `npm run dev` (or `npm run build` +
@@ -24,7 +28,7 @@ Then open the URL Vite prints (usually http://localhost:5173).
 Other commands:
 
 ```bash
-npm test        # vitest unit tests (genes, habits, loadout, boss AI weights)
+npm test        # vitest unit tests (genes, habits, loadout, boss AI, MLP prediction)
 npm run build   # type-check + production build into dist/
 ```
 
@@ -41,8 +45,10 @@ npm run build   # type-check + production build into dist/
    because it counters your loadout too (no double jump → more ground sweeps; extra dash →
    more feints; long blade → it keeps its distance and shoots).
 
-The boss's genome, generation, wins and attempts persist in `localStorage`. Use the
-**Wipe boss memory** button under the game to reset it to generation 1.
+The boss's genome, generation, wins and attempts persist in `localStorage`, along with the
+move-prediction dataset and trained MLP weights (separate versioned key). Use the
+**Wipe boss memory** button under the game to reset everything — genome, generation,
+dataset and weights — to a fresh generation 1.
 
 ### Power-ups (choose 3)
 
@@ -81,6 +87,34 @@ The boss's genome, generation, wins and attempts persist in `localStorage`. Use 
   **generation 18**, after which changes halve. Strategy adapts, not raw stats: every attack
   stays telegraphed and dodgeable.
 
+### Move prediction (MLP from scratch)
+
+On top of gene evolution, the boss learns to predict your **next action**:
+
+- **Logging:** every 0.2s during a fight it snapshots the state and labels it with your
+  next distinct action within 0.35s — one of `dashLeft`, `dashRight`, `jump`, `slash`,
+  `potion`, `none`. Dataset capped at the most recent 4,000 moments, persisted in
+  `localStorage`. Abandoning an attempt (R) discards its samples: it learns nothing.
+- **Features (23, normalised):** signed distance to the boss, grounded/height, your
+  velocity and facing, boss state (one-hot) and move category, phase 2, both HP
+  fractions, potions/dashes left, loadout flags, arena position, drinking flag.
+- **Baseline:** a dumb conditional-frequency table (boss state × grounded × distance
+  bucket, Laplace-smoothed, falling back to overall frequencies). This is the bar.
+- **MLP:** 23 → 24 tanh hidden → 6 softmax, hand-written backpropagation of cross-entropy
+  with Adam, mini-batches, L2 decay and inverse-√frequency class weights (so the dominant
+  "none" class doesn't swallow rare actions). No ML libraries. Trained **between attempts
+  only**, on at most 1,400 recent samples for 14 epochs (well under a second).
+- **Honest evaluation:** after each attempt, baseline and MLP are trained on *earlier*
+  attempts only and scored on the attempt you just played (held out), then the MLP is
+  retrained on everything. The learning screen shows both accuracies, the sample count,
+  and one plain-language prediction ("When it telegraphs up close, it expects you to dash
+  left (42%)"). With too little data it says "still learning" instead of inventing numbers.
+- **Fairness caps:** predictions only influence the boss once ≥150 moments are logged.
+  They bias attack-choice weights by at most **1.8×** (and at least 0.7×) — predicted dash
+  → more feints, predicted jump → more anti-air, predicted slash → more spacing/punish,
+  predicted potion → more pressure, predicted nothing → more aggression. Damage, speed,
+  telegraphs and reaction time are never touched; every attack stays dodgeable.
+
 ### Boss attacks
 
 Slash combo · lunge · ground sweep (jump it) · shadow bolt (aim-led) · feint-into-punish
@@ -110,29 +144,34 @@ habits and loadout.
   projectile barrage, enrage visual), habit/loadout taunts, telegraph danger zones
 - Learning: full habit tracking (incl. loadout), 8-gene genome with fitness, mutation,
   trade-off budget and generation-18 cap; genes visibly drive behaviour
-- Learning screen between attempts (observations + gene changes), wins/generation score,
-  `localStorage` persistence, memory-wipe button
+- Learning screen between attempts (observations + gene changes + move-prediction
+  baseline-vs-MLP accuracy), wins/generation score, `localStorage` persistence,
+  memory-wipe button
+- Move prediction: 0.2s action logging, conditional-frequency baseline, from-scratch MLP
+  (23→24→6, Adam, class-weighted) trained between attempts with held-out evaluation,
+  fairness-capped attack-choice bias once ≥150 samples exist
 - HUD: player HP, potions, dash pips, boss HP bar with phase-2 tick, generation/wins,
   chosen loadout; pause (Esc/P) and abandon attempt (R)
 - Greybox silhouette art (canvas-drawn knights, dungeon, torches), particles, screen shake,
   damage numbers
 - Unit tests for the pure logic: gene evolution/budget, habit summarising, loadout math,
-  attack-weight counters
+  attack-weight counters, MLP learning vs baseline on a synthetic pattern, labelling,
+  dataset cap, save migration
 
 ## Still to implement / polish later
 
-- MLP move-prediction stretch goal (predict the player's next action, not just habits)
 - Real art/animation/sound (sprites, slash effects, music, hit sounds) — currently greybox
 - Gamepad support and control remapping (keyboard/mouse only for MVP)
-- Playtest tuning: boss HP/damage, telegraph lengths, gene step sizes, budget curve
+- Playtest tuning: boss HP/damage, telegraph lengths, gene step sizes, budget curve,
+  prediction bias strength
 - Extra fairness/UX: damage-direction indicator, attempt history graph of gene evolution,
   shareable "generation reached" result
-- Hosting (static build in `dist/` can go to GitHub Pages etc. — not set up yet)
 
 ## Tech
 
 TypeScript + canvas, no game framework. Vite for dev/build, vitest for tests, no backend.
 Code layout: `src/game.ts` (engine + rendering), `src/genes.ts` (genome/evolution),
 `src/habits.ts` (tracking/observations/taunts), `src/loadout.ts` (power-ups),
-`src/bossAI.ts` (attack weights/tuning), `src/main.ts` (boot). Pure logic is unit-tested
-in `tests/`.
+`src/bossAI.ts` (attack weights/tuning + prediction bias), `src/predictor.ts` (action
+logging, features, baseline, training/evaluation), `src/mlp.ts` (from-scratch MLP),
+`src/main.ts` (boot). Pure logic is unit-tested in `tests/`.

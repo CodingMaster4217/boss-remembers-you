@@ -11,6 +11,12 @@ export interface FightContext {
   /** Player dashed a lot / on telegraphs last attempt or this one. */
   playerDashHeavy: boolean;
   playerGroundHeavy: boolean;
+  /**
+   * MLP-predicted next-action probabilities, ACTION_CLASSES order
+   * (dashLeft, dashRight, jump, slash, potion, none). Only supplied
+   * once enough data exists; biases choice, never stats.
+   */
+  predictedAction?: readonly number[];
 }
 
 export type AttackWeights = Record<BossMoveId, number>;
@@ -66,6 +72,58 @@ export function attackWeights(g: Genome, ctx: FightContext): AttackWeights {
     w.groundEruption *= 0.35;
   }
 
+  if (ctx.predictedAction) applyPredictionBias(w, ctx.predictedAction);
+
+  return w;
+}
+
+/**
+ * Fairness-capped prediction bias: every multiplier stays within
+ * [0.7, 1.8], zero weights stay zero, and telegraphs/damage/speed
+ * are untouched — prediction only nudges which attack is picked.
+ */
+export function applyPredictionBias(
+  w: AttackWeights,
+  probs: readonly number[],
+): AttackWeights {
+  const original = { ...w };
+  const pDash = (probs[0] ?? 0) + (probs[1] ?? 0);
+  const pJump = probs[2] ?? 0;
+  const pSlash = probs[3] ?? 0;
+  const pPotion = probs[4] ?? 0;
+  const pNone = probs[5] ?? 0;
+  const up = (p: number, strength = 0.8): number => Math.min(1.8, 1 + strength * p);
+  const down = (p: number): number => Math.max(0.7, 1 - 0.3 * p);
+
+  // Expects a dash -> bait it with feints, punish the landing.
+  w.feint *= up(pDash);
+  w.lunge *= up(pDash, 0.4);
+  // Expects a jump -> anti-air: bolts, barrage, slam; ground moves whiff.
+  w.projectile *= up(pJump);
+  w.barrage *= up(pJump);
+  w.aerialSlam *= up(pJump);
+  w.sweep *= down(pJump);
+  w.groundEruption *= down(pJump);
+  // Expects a slash -> keep spacing, punish the commitment.
+  w.sweep *= up(pSlash, 0.6);
+  w.projectile *= up(pSlash, 0.5);
+  w.groundEruption *= up(pSlash, 0.5);
+  w.slashCombo *= down(pSlash);
+  // Expects a potion -> pressure now; heal-punish if already drinking.
+  w.lunge *= up(pPotion, 0.6);
+  w.projectile *= up(pPotion, 0.5);
+  if (w.healPunish > 0) w.healPunish *= up(pPotion);
+  // Expects nothing -> press the advantage.
+  w.lunge *= up(pNone, 0.5);
+  w.groundEruption *= up(pNone, 0.5);
+  w.slashCombo *= up(pNone, 0.4);
+
+  // Hard cap on the combined effect, whatever stacked up above.
+  for (const move of Object.keys(w) as BossMoveId[]) {
+    const base = original[move];
+    if (base > 0) w[move] = Math.min(base * 1.8, Math.max(base * 0.7, w[move]));
+    else w[move] = 0;
+  }
   return w;
 }
 
