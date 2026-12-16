@@ -8,7 +8,8 @@ export type BossMoveId =
   | "feint"
   | "healPunish"
   | "aerialSlam"
-  | "barrage";
+  | "barrage"
+  | "groundEruption";
 
 export const MOVE_NAMES: Record<BossMoveId, string> = {
   slashCombo: "slash combo",
@@ -19,6 +20,7 @@ export const MOVE_NAMES: Record<BossMoveId, string> = {
   healPunish: "heal-punish rush",
   aerialSlam: "aerial slam",
   barrage: "projectile barrage",
+  groundEruption: "ground eruption",
 };
 
 /** Everything the boss watches during one attempt. */

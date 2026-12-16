@@ -35,10 +35,16 @@ export function attackWeights(g: Genome, ctx: FightContext): AttackWeights {
     healPunish: ctx.playerHealing ? 2 + g.healPunish * 8 : 0,
     aerialSlam: ctx.phase2 && (mid || far) ? 1.6 + g.aggression * 1.5 : 0,
     barrage: ctx.phase2 && (mid || far) ? 1.4 : 0,
+    // Big ground eruption: available in both phases, buffed in phase 2
+    // (wider/taller/stronger — see groundEruptionZone + MOVE_DAMAGE use).
+    groundEruption: (0.9 + g.aggression * 1.2) * (ctx.phase2 ? 1.5 : 1),
   };
 
   // Loadout counters.
-  if (!ctx.loadout.includes("doubleJump")) w.sweep *= 2.1; // ground is their only escape
+  if (!ctx.loadout.includes("doubleJump")) {
+    w.sweep *= 2.1; // ground is their only escape
+    w.groundEruption *= 1.5;
+  }
   if (ctx.loadout.includes("extraDash")) w.feint *= 1.9; // bait the first dash
   if (ctx.loadout.includes("range")) {
     w.projectile *= 1.8; // stay out of the long blade's reach
@@ -51,8 +57,14 @@ export function attackWeights(g: Genome, ctx: FightContext): AttackWeights {
 
   // Habit counters.
   if (ctx.playerDashHeavy) w.feint *= 1.6;
-  if (ctx.playerGroundHeavy) w.sweep *= 1.6;
-  if (ctx.playerAirborne) w.sweep *= 0.35; // sweeps whiff under jumpers
+  if (ctx.playerGroundHeavy) {
+    w.sweep *= 1.6;
+    w.groundEruption *= 1.7; // punish camping on the floor
+  }
+  if (ctx.playerAirborne) {
+    w.sweep *= 0.35; // sweeps whiff under jumpers
+    w.groundEruption *= 0.35;
+  }
 
   return w;
 }
@@ -78,6 +90,24 @@ export const MOVE_DAMAGE: Record<BossMoveId, number> = {
   healPunish: 15,
   aerialSlam: 22,
   barrage: 10, // per bolt
+  groundEruption: 18, // phase 2 uses 24 before the phase-2 damage multiplier
 };
+
+/**
+ * Ground eruption zone: shadow spikes erupt from the floor across
+ * ~65% of the arena width, centred on the boss when the telegraph
+ * starts (locked, so the player can run/jump/platform out of it).
+ * Phase 2 buff: ~75% of the arena, taller spikes.
+ */
+export function groundEruptionZone(
+  bossCenterX: number,
+  arenaWidth: number,
+  phase2: boolean,
+): { x: number; w: number; height: number } {
+  const w = arenaWidth * (phase2 ? 0.75 : 0.65);
+  const height = phase2 ? 98 : 70;
+  const x = Math.min(Math.max(0, bossCenterX - w / 2), arenaWidth - w);
+  return { x, w, height };
+}
 
 export const BOSS_MAX_HP = 480; // 40 base slashes (12 dmg), ~31 with +30% damage

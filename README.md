@@ -84,15 +84,18 @@ The boss's genome, generation, wins and attempts persist in `localStorage`. Use 
 ### Boss attacks
 
 Slash combo · lunge · ground sweep (jump it) · shadow bolt (aim-led) · feint-into-punish
-(don't dash early) · heal-punish rush (don't drink in reach) — plus phase-2 aerial slam and
-projectile barrage. It also taunts you based on your habits and loadout.
+(don't dash early) · heal-punish rush (don't drink in reach) · ground eruption (shadow
+spikes cover ~65% of the arena — jump, platform, or run out of the marked zone) — plus
+phase-2 aerial slam and projectile barrage. In phase 2 the eruption is buffed: ~75% of
+the arena, taller spikes, more damage, used more often. It also taunts you based on your
+habits and loadout.
 
 ### Tuning defaults (to be playtested)
 
 - Player: 100 HP (130 with Extra Health), slash 12 dmg (15.6 with Heavy Blade), run 285 px/s.
 - Boss: 480 HP — 40 base slashes, ~31 with Heavy Blade. Damage per move: slash 14/swing,
   lunge 18, sweep 16, bolt 12, feint punish 16, heal-punish 15, aerial slam 22, barrage
-  10/bolt — so the player dies in roughly 5–8 hits. Phase 2: +15% speed, +10% damage.
+  10/bolt, ground eruption 18 (24 in phase 2, before the phase-2 multiplier) — so the player dies in roughly 5–8 hits. Phase 2: +15% speed, +10% damage.
 
 ## Implemented (MVP)
 
@@ -103,7 +106,7 @@ projectile barrage. It also taunts you based on your habits and loadout.
   3 interruptible 0.5s potions healing 20%
 - Arena: flat floor + 2 side platforms (one-way: jump up through them, land on top;
   both player and boss can land on them)
-- Boss: all 6 telegraphed attacks + phase 2 at ~50% HP (stat boost, aerial slam,
+- Boss: all 7 telegraphed attacks + phase 2 at ~50% HP (stat boost, aerial slam,
   projectile barrage, enrage visual), habit/loadout taunts, telegraph danger zones
 - Learning: full habit tracking (incl. loadout), 8-gene genome with fitness, mutation,
   trade-off budget and generation-18 cap; genes visibly drive behaviour

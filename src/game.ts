@@ -1,4 +1,10 @@
-import { attackWeights, pickWeighted, MOVE_DAMAGE, BOSS_MAX_HP } from "./bossAI";
+import {
+  attackWeights,
+  pickWeighted,
+  groundEruptionZone,
+  MOVE_DAMAGE,
+  BOSS_MAX_HP,
+} from "./bossAI";
 import {
   bossDerivedStats,
   evolveGenome,
@@ -70,6 +76,7 @@ const TELEGRAPH_SEC: Record<BossMoveId, number> = {
   healPunish: 0.25,
   aerialSlam: 0.45,
   barrage: 0.5,
+  groundEruption: 0.65, // big move, generous telegraph
 };
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -143,6 +150,7 @@ export class Game {
   private attackHitDone = false;
   private feintStage = 0;
   private barrageFired = 0;
+  private eruption = { x: 0, w: 0, height: 70 };
   private slamLanded = false;
   private taunt = "";
   private tauntTimer = 0;
@@ -689,6 +697,10 @@ export class Game {
     this.boss.vx = 0;
     this.attackHitDone = false;
     this.feintStage = 0;
+    if (move === "groundEruption") {
+      // Zone locks in now (centred on the boss) so it can be escaped.
+      this.eruption = groundEruptionZone(centerX(this.boss), VIEW_W, this.phase2);
+    }
     if (move === "feint") this.habits.feintsSeen += 1;
     if (move === "healPunish") this.habits.healPunishAttempts += 1;
     if (move === "lunge") this.habits.lungeAttempts += 1;
@@ -846,6 +858,19 @@ export class Game {
         this.swingTimer = 0;
         this.bossTimer = 0.85;
         break;
+      case "groundEruption":
+        b.vx = 0;
+        this.bossTimer = this.phase2 ? 0.55 : 0.45;
+        this.shake = Math.max(this.shake, this.phase2 ? 10 : 7);
+        for (let i = 0; i < 16; i++) {
+          this.burst(
+            this.eruption.x + (this.eruption.w * (i + Math.random())) / 16,
+            FLOOR_Y - 4,
+            "#6a5acd",
+            3,
+          );
+        }
+        break;
     }
   }
 
@@ -933,6 +958,22 @@ export class Game {
       case "projectile":
         b.vx = 0;
         break;
+      case "groundEruption": {
+        b.vx = 0;
+        // Spikes hit anyone whose feet are inside the zone and below the
+        // spike tips: jump (timed), double jump, platform, or dash out.
+        const feetY = p.y + p.h;
+        const inZone =
+          centerX(p) >= this.eruption.x && centerX(p) <= this.eruption.x + this.eruption.w;
+        if (!this.attackHitDone && inZone && feetY > FLOOR_Y - this.eruption.height) {
+          this.attackHitDone = true;
+          this.damagePlayer(
+            this.phase2 ? 24 : MOVE_DAMAGE.groundEruption,
+            "groundEruption",
+          );
+        }
+        break;
+      }
     }
 
     if (this.bossTimer <= 0 && this.bossState === "attack") {
@@ -1325,6 +1366,25 @@ export class Game {
         c.fillRect(Math.min(centerX(b), centerX(b) + b.facing * 150), FLOOR_Y - 46, 150, 46);
       } else if (this.bossMove === "lunge" || this.bossMove === "healPunish") {
         c.fillRect(Math.min(centerX(b), centerX(b) + b.facing * 330), b.y + 8, 330, b.h - 8);
+      } else if (this.bossMove === "groundEruption") {
+        // Locked eruption zone: ~65% of the arena (75% in phase 2).
+        c.fillRect(this.eruption.x, FLOOR_Y - this.eruption.height, this.eruption.w, this.eruption.height);
+        c.strokeStyle = "rgba(255,90,90,0.75)";
+        c.lineWidth = 2;
+        c.setLineDash([8, 6]);
+        c.strokeRect(this.eruption.x, FLOOR_Y - this.eruption.height, this.eruption.w, this.eruption.height);
+        c.setLineDash([]);
+        // Cracks gathering along the floor.
+        c.strokeStyle = "rgba(255,120,120,0.8)";
+        c.lineWidth = 2;
+        for (let i = 0; i < 12; i++) {
+          const cx = this.eruption.x + (this.eruption.w * (i + 0.5)) / 12;
+          c.beginPath();
+          c.moveTo(cx - 14, FLOOR_Y - 2);
+          c.lineTo(cx, FLOOR_Y - 10 - (i % 3) * 4);
+          c.lineTo(cx + 14, FLOOR_Y - 2);
+          c.stroke();
+        }
       } else if (this.bossMove === "slashCombo" || this.bossMove === "feint") {
         c.beginPath();
         c.arc(centerX(b), centerY(b), 102, b.facing === 1 ? -1.1 : Math.PI - 1.1,
@@ -1354,12 +1414,39 @@ export class Game {
       c.stroke();
     }
 
+    // Ground eruption spikes while active.
+    if (this.bossState === "attack" && this.bossMove === "groundEruption") {
+      const total = this.phase2 ? 0.55 : 0.45;
+      const progress = clamp(1 - this.bossTimer / total, 0, 1);
+      const rise = Math.sin(Math.min(1, progress * 1.6) * Math.PI * 0.5);
+      const spikeH = this.eruption.height * rise;
+      c.fillStyle = this.phase2 ? "#1a0f2e" : "#14101f";
+      c.strokeStyle = this.phase2 ? "rgba(190,120,255,0.9)" : "rgba(140,110,220,0.8)";
+      c.lineWidth = 1.5;
+      const spikes = 18;
+      for (let i = 0; i < spikes; i++) {
+        const sx = this.eruption.x + (this.eruption.w * i) / spikes;
+        const sw = this.eruption.w / spikes;
+        const h = spikeH * (0.75 + ((i * 37) % 10) / 40);
+        c.beginPath();
+        c.moveTo(sx, FLOOR_Y);
+        c.lineTo(sx + sw / 2, FLOOR_Y - h);
+        c.lineTo(sx + sw, FLOOR_Y);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
+      c.fillStyle = "rgba(140,90,255,0.25)";
+      c.fillRect(this.eruption.x, FLOOR_Y - 6, this.eruption.w, 6);
+    }
+
     // Boss.
     if (this.bossState !== "dead") {
       const bossSlash = this.bossState === "attack" && this.bossMove === "slashCombo"
         ? clamp(1 - this.swingTimer / 0.36, 0, 1)
-        : this.bossState === "attack" && (this.bossMove === "lunge" || this.bossMove === "feint")
-          ? 0.75 : 0;
+        : this.bossState === "attack" &&
+            (this.bossMove === "lunge" || this.bossMove === "feint" || this.bossMove === "groundEruption")
+          ? 0.85 : 0;
       this.drawKnight(this.boss, {
         body: "#05050a", eyes: "#ffffff", sword: "#d8d8f0", boss: true,
         slashProgress: bossSlash, flash: this.bossFlash > 0,

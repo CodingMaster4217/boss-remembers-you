@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { attackWeights, pickWeighted, MOVE_DAMAGE, BOSS_MAX_HP } from "../src/bossAI";
+import {
+  attackWeights,
+  pickWeighted,
+  groundEruptionZone,
+  MOVE_DAMAGE,
+  BOSS_MAX_HP,
+} from "../src/bossAI";
 import { startingGenome } from "../src/genes";
 import type { FightContext } from "../src/bossAI";
 
@@ -50,6 +56,35 @@ describe("attackWeights counters", () => {
     const p2 = attackWeights(g, { ...baseCtx, distance: 400, phase2: true });
     expect(p2.aerialSlam).toBeGreaterThan(0);
     expect(p2.barrage).toBeGreaterThan(0);
+  });
+
+  it("ground eruption is available in both phases and buffed in phase 2", () => {
+    const p1 = attackWeights(g, baseCtx);
+    const p2 = attackWeights(g, { ...baseCtx, phase2: true });
+    expect(p1.groundEruption).toBeGreaterThan(0);
+    expect(p2.groundEruption).toBeGreaterThan(p1.groundEruption);
+    // Ground-camping / no double jump draws more eruptions; airborne fewer.
+    const groundHeavy = attackWeights(g, { ...baseCtx, playerGroundHeavy: true });
+    expect(groundHeavy.groundEruption).toBeGreaterThan(p1.groundEruption);
+    const noJump = attackWeights(g, { ...baseCtx, loadout: ["damage", "health", "range"] });
+    expect(noJump.groundEruption).toBeGreaterThan(p1.groundEruption);
+    const airborne = attackWeights(g, { ...baseCtx, playerAirborne: true });
+    expect(airborne.groundEruption).toBeLessThan(p1.groundEruption);
+  });
+
+  it("ground eruption covers ~65% of the arena, ~75% and taller in phase 2", () => {
+    const arena = 960;
+    const p1 = groundEruptionZone(480, arena, false);
+    expect(p1.w).toBeCloseTo(arena * 0.65);
+    expect(p1.x).toBeGreaterThanOrEqual(0);
+    expect(p1.x + p1.w).toBeLessThanOrEqual(arena);
+    const p2 = groundEruptionZone(480, arena, true);
+    expect(p2.w).toBeCloseTo(arena * 0.75);
+    expect(p2.height).toBeGreaterThan(p1.height);
+    // Zone stays inside the arena even when the boss is at an edge.
+    const edge = groundEruptionZone(40, arena, false);
+    expect(edge.x).toBe(0);
+    expect(edge.w).toBeCloseTo(arena * 0.65);
   });
 
   it("feint gene drives feint frequency; distance drives move choice", () => {
