@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>The Boss Remembers You</title>
+  </head>
+  <body>
+    <main id="app">
+      <h1>The Boss Remembers You</h1>
+      <p class="tagline">One boss. One arena. It learns how you fight.</p>
+      <canvas id="game" width="960" height="540" aria-label="The Boss Remembers You game canvas"></canvas>
+      <div class="bar">
+        <p class="controls">
+          <strong>A/D</strong> move · <strong>W</strong> jump · <strong>Shift</strong> dash ·
+          <strong>Click / E</strong> slash · <strong>Q</strong> potion ·
+          <strong>F</strong> interact (pedestals &amp; door) · <strong>Esc/P</strong> pause · <strong>R</strong> abandon attempt
+        </p>
+        <button id="wipe" type="button">Wipe boss memory</button>
+      </div>
+      <p id="status" role="status"></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
