@@ -19,11 +19,12 @@ function seeded(values: number[]): () => number {
 }
 
 describe("gene budget", () => {
-  it("grows per generation and hard-caps at generation 10", () => {
+  it("grows per generation and hard-caps at generation 18", () => {
     expect(geneBudget(1)).toBeLessThan(geneBudget(5));
     expect(geneBudget(5)).toBeLessThan(geneBudget(10));
-    expect(geneBudget(10)).toBe(geneBudget(25));
-    expect(GENERATION_CAP).toBe(10);
+    expect(geneBudget(10)).toBeLessThan(geneBudget(18));
+    expect(geneBudget(18)).toBe(geneBudget(30));
+    expect(GENERATION_CAP).toBe(18);
   });
 
   it("starting genome fits inside the generation-1 budget", () => {
@@ -115,12 +116,12 @@ describe("bossDerivedStats", () => {
       .toBeGreaterThan(bossDerivedStats(timid, false).moveSpeed);
     expect(bossDerivedStats(fierce, false).decisionIntervalSec)
       .toBeLessThan(bossDerivedStats(timid, false).decisionIntervalSec);
-    expect(bossDerivedStats(fierce, false).comboSwings).toBe(4);
+    expect(bossDerivedStats(fierce, false).comboSwings).toBe(5);
     expect(bossDerivedStats(timid, false).comboSwings).toBe(2);
     // Higher phase2Trigger = enrages earlier (at a higher HP fraction).
     expect(bossDerivedStats(fierce, false).phase2Threshold)
       .toBeGreaterThan(bossDerivedStats(timid, false).phase2Threshold);
-    expect(bossDerivedStats(fierce, false).phase2Threshold).toBeLessThanOrEqual(0.6);
+    expect(bossDerivedStats(fierce, false).phase2Threshold).toBeLessThanOrEqual(0.65);
   });
 
   it("phase 2 is a slight boost, not a stat wall", () => {

@@ -38,7 +38,7 @@ export const GENE_LABELS: Record<GeneId, string> = {
 export const GENE_MIN = 0.05;
 export const GENE_MAX = 0.95;
 /** Adaptation stops growing after this generation (fairness cap). */
-export const GENERATION_CAP = 10;
+export const GENERATION_CAP = 18;
 
 export function startingGenome(): Genome {
   return {
@@ -63,12 +63,12 @@ export function geneSum(g: Genome): number {
 
 /**
  * Shared trade-off budget: the total gene sum the boss may hold.
- * Grows each generation, then hard-caps at generation 10, so the boss
+ * Grows each generation, then hard-caps at generation 18, so the boss
  * must specialise (trade one strength for another) instead of maxing all.
  */
 export function geneBudget(generation: number): number {
   const gen = Math.min(Math.max(1, generation), GENERATION_CAP);
-  return 3.4 + (gen - 1) * 0.28; // gen 1: 3.40 … gen 10+: 5.92
+  return 3.4 + (gen - 1) * 0.28; // gen 1: 3.40 … gen 10: 5.92 … gen 18+: 8.16
 }
 
 /** How well each gene performed / how relevant it was this attempt, 0..1. */
@@ -215,12 +215,12 @@ export function evolveGenome(
 export function bossDerivedStats(g: Genome, phase2: boolean) {
   const boost = phase2 ? 1.15 : 1;
   return {
-    moveSpeed: (125 + g.aggression * 95) * boost,
-    decisionIntervalSec: Math.max(0.35, (1.15 - g.aggression * 0.65) / boost),
+    moveSpeed: (125 + g.aggression * 115) * boost,
+    decisionIntervalSec: Math.max(0.28, (1.15 - g.aggression * 0.75) / boost),
     preferredDistance: 90 + g.preferredRange * 260,
-    comboSwings: 2 + Math.round(g.comboLength * 2), // 2..4
-    /** Fraction of boss HP at which phase 2 triggers (0.40..0.60). */
-    phase2Threshold: 0.4 + g.phase2Trigger * 0.2,
+    comboSwings: 2 + Math.round(g.comboLength * 3), // 2..5
+    /** Fraction of boss HP at which phase 2 triggers (0.40..0.65). */
+    phase2Threshold: 0.4 + g.phase2Trigger * 0.25,
     aimLeadFactor: g.aimLead,
     damageMultiplier: phase2 ? 1.1 : 1,
   };

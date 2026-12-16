@@ -115,6 +115,8 @@ export class Game {
   private potions = 3;
   private dashesLeft = 1;
   private dashTimer = 0;
+  /** Seconds until the next dash may start (0.1s gap after a dash ends). */
+  private dashCooldown = 0;
   private dashDir: 1 | -1 = 1;
   private iframes = 0;
   private slashTimer = 0;
@@ -262,6 +264,7 @@ export class Game {
     this.potions = this.stats.potions;
     this.dashesLeft = this.stats.maxDashes;
     this.dashTimer = 0;
+    this.dashCooldown = 0;
     this.iframes = 0;
     this.slashTimer = 0;
     this.slashCooldown = 0;
@@ -278,6 +281,8 @@ export class Game {
     this.playerHp = this.stats.maxHp;
     this.potions = this.stats.potions;
     this.dashesLeft = this.stats.maxDashes;
+    this.dashTimer = 0;
+    this.dashCooldown = 0;
     this.doubleJumpUsed = false;
     this.boss = this.freshBoss();
     this.bossHp = BOSS_MAX_HP;
@@ -430,10 +435,11 @@ export class Game {
 
     // Dash.
     this.prevDashTimer = this.dashTimer;
-    if (!dead && this.pressed.has("shift") && this.dashesLeft > 0 && this.dashTimer <= 0) {
+    if (!dead && this.pressed.has("shift") && this.dashesLeft > 0 && this.dashTimer <= 0 && this.dashCooldown <= 0) {
       this.dashDir = (moveDir !== 0 ? moveDir : p.facing) as 1 | -1;
       p.facing = this.dashDir;
       this.dashTimer = 0.16;
+      this.dashCooldown = 0.16 + 0.1; // dash duration + 0.1s cooldown between dashes
       this.iframes = Math.max(this.iframes, 0.24);
       this.dashesLeft -= 1;
       if (inFight) {
@@ -448,6 +454,7 @@ export class Game {
       }
     }
     this.dashTimer = Math.max(0, this.dashTimer - dt);
+    this.dashCooldown = Math.max(0, this.dashCooldown - dt);
 
     // Jump / double jump.
     if (!dead && this.pressed.has("w")) {
