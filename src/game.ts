@@ -38,6 +38,20 @@ import {
   type PredictionSummary,
 } from "./predictor";
 import {
+  castleBackground,
+  flameEffect,
+  iconDoor,
+  iconDoubleJump,
+  iconExtraDash,
+  iconHealth,
+  iconHeavyBlade,
+  iconLongBlade,
+  iconPotion,
+  magicEffect,
+  slashEffect,
+} from "./assets";
+import { sounds } from "./audio";
+import {
   applyLoadout,
   isValidLoadout,
   togglePowerUp,
@@ -135,6 +149,31 @@ function overlap(a: Body, b: Body): boolean {
 function centerX(b: Body): number { return b.x + b.w / 2; }
 function centerY(b: Body): number { return b.y + b.h / 2; }
 
+/** Embedded CC0 artwork (data URIs from src/assets.ts; see CREDITS.md). */
+const IMAGE_SOURCES = {
+  castleBackground,
+  slashEffect,
+  magicEffect,
+  flameEffect,
+  iconDoubleJump,
+  iconHeavyBlade,
+  iconExtraDash,
+  iconHealth,
+  iconLongBlade,
+  iconPotion,
+  iconDoor,
+} as const;
+type ImageId = keyof typeof IMAGE_SOURCES;
+
+/** Pedestal icon per power-up (Kenney Tiny Dungeon, CC0). */
+const POWER_UP_ICONS: Record<PowerUpId, ImageId> = {
+  doubleJump: "iconDoubleJump",
+  damage: "iconHeavyBlade",
+  extraDash: "iconExtraDash",
+  health: "iconHealth",
+  range: "iconLongBlade",
+};
+
 export class Game {
   private ctx: CanvasRenderingContext2D;
   private screen: Screen = "prep";
@@ -228,11 +267,13 @@ export class Game {
   } | null = null;
   private sampleTimer = 0;
   private prevDashTimer = 0;
+  private images = new Map<ImageId, HTMLImageElement>();
 
   constructor(private canvas: HTMLCanvasElement, private onStatus: (msg: string) => void) {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas 2D context unavailable");
     this.ctx = ctx;
+    this.loadImages();
     this.loadSave();
     this.loadPrediction();
     this.resetToPrep("Choose exactly 3 power-ups (walk to a pedestal and press F, or click it), then use the door.");
@@ -278,6 +319,60 @@ export class Game {
   }
   private freshBoss(): Body {
     return { x: 700, y: FLOOR_Y - 80, w: 46, h: 80, vx: 0, vy: 0, facing: -1, grounded: true };
+  }
+
+  /** Decode embedded artwork; no-op where Image doesn't exist (tests). */
+  private loadImages(): void {
+    if (typeof Image === "undefined") return;
+    for (const [id, src] of Object.entries(IMAGE_SOURCES) as [ImageId, string][]) {
+      try {
+        const img = new Image();
+        img.src = src;
+        this.images.set(id, img);
+      } catch {
+        // Broken asset: rendering falls back to the drawn greybox.
+      }
+    }
+  }
+
+  /** Loaded image or null (not decoded yet / unavailable) -> fallback art. */
+  private image(id: ImageId): HTMLImageElement | null {
+    const img = this.images.get(id);
+    return img && img.complete && img.naturalWidth > 0 ? img : null;
+  }
+
+  /**
+   * Draw a white particle sprite (Kenney Particle Pack) additively,
+   * centred at (x, y). Additive blending makes the white shape glow
+   * against the dark dungeon without needing a tint.
+   */
+  private drawEffect(
+    id: ImageId, x: number, y: number, size: number,
+    alpha: number, rotation = 0, flipX = false,
+  ): void {
+    const img = this.image(id);
+    if (!img || alpha <= 0) return;
+    const c = this.ctx;
+    c.save();
+    c.translate(x, y);
+    if (flipX) c.scale(-1, 1);
+    if (rotation) c.rotate(rotation);
+    c.globalAlpha = clamp(alpha, 0, 1);
+    c.globalCompositeOperation = "lighter";
+    c.drawImage(img, -size / 2, -size / 2, size, size);
+    c.restore();
+  }
+
+  /** Pixel-art icon (Kenney Tiny Dungeon), centred, smoothing off. */
+  private drawIcon(id: ImageId, cx: number, cy: number, size: number): boolean {
+    const img = this.image(id);
+    if (!img) return false;
+    const c = this.ctx;
+    c.save();
+    c.imageSmoothingEnabled = false;
+    c.drawImage(img, cx - size / 2, cy - size / 2, size, size);
+    c.restore();
+    return true;
   }
 
   private loadSave(): void {
@@ -381,7 +476,11 @@ export class Game {
 
   private bindInput(): void {
     window.addEventListener("keydown", (e) => {
+      sounds.unlock(); // first gesture enables audio (autoplay policy)
       const key = e.key.toLowerCase();
+      if (!e.repeat && key === "m") {
+        this.say(sounds.toggleMute() ? "Sound muted (M to unmute)." : "Sound on (M to mute).", 2);
+      }
       if ([" ", "arrowup", "arrowdown"].includes(key)) e.preventDefault();
       if (!e.repeat) this.pressed.add(key === "shift" ? "shift" : key);
       this.keys.add(key);
@@ -391,6 +490,7 @@ export class Game {
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
     this.canvas.addEventListener("mousedown", (e) => {
+      sounds.unlock();
       const rect = this.canvas.getBoundingClientRect();
       const x = ((e.clientX - rect.left) / rect.width) * VIEW_W;
       const y = ((e.clientY - rect.top) / rect.height) * VIEW_H;
@@ -446,6 +546,7 @@ export class Game {
     this.predictionSampleTimer = 0;
     this.endingTimer = -1;
     this.screen = "fight";
+    sounds.play("door");
     this.setTaunt(tauntFor(this.lastHabits, this.generation), 3);
     this.say(`Generation ${this.generation} — The Shadow. Good luck.`, 3);
   }
@@ -575,6 +676,7 @@ export class Game {
       else if (this.playerHp >= this.stats.maxHp) this.say("Already at full HP.");
       else {
         this.potions -= 1;
+        sounds.play("potion");
         this.recordPlayerAction("potion");
         this.potionChannel = 0.5;
         this.potionElapsed = 0;
@@ -597,6 +699,7 @@ export class Game {
       this.dashCooldown = 0.16 + 0.1; // dash duration + 0.1s cooldown between dashes
       this.iframes = Math.max(this.iframes, 0.24);
       this.dashesLeft -= 1;
+      sounds.play("dash");
       if (inFight) {
         this.recordPlayerAction(this.dashDir === 1 ? "dashRight" : "dashLeft");
         const h = this.habits;
@@ -639,6 +742,7 @@ export class Game {
       this.slashTimer = 0.14;
       this.slashCooldown = 0.38;
       this.slashHitDone = false;
+      sounds.play("slash");
       if (inFight) {
         this.habits.slashes += 1;
         this.recordPlayerAction("slash");
@@ -756,6 +860,9 @@ export class Game {
     this.spawnText(centerX(this.boss), this.boss.y - 14, `${Math.round(amount)}`, "#ffffff");
     this.burst(centerX(this.boss), centerY(this.boss), "#e8e8ff", 5);
     const derived = bossDerivedStats(this.genome, this.phase2);
+    const triggersPhase2 = !this.phase2 && this.bossHp > 0 &&
+      this.bossHp <= BOSS_MAX_HP * derived.phase2Threshold;
+    if (!triggersPhase2 && this.bossHp > 0) sounds.play("hitBoss");
     if (!this.phase2 && this.bossHp > 0 &&
         this.bossHp <= BOSS_MAX_HP * derived.phase2Threshold) {
       this.phase2 = true;
@@ -765,6 +872,7 @@ export class Game {
       this.setTaunt("Enough. Now I stop holding back.", 2.6);
       this.shake = Math.max(this.shake, 6);
       this.burst(centerX(this.boss), centerY(this.boss), "#ff5a5a", 26);
+      sounds.play("phase2");
     }
     if (this.bossHp <= 0) {
       this.bossHp = 0;
@@ -774,6 +882,7 @@ export class Game {
       this.endingTimer = 1.4;
       this.burst(centerX(this.boss), centerY(this.boss), "#ffffff", 40);
       this.say("The Shadow falls… but it was taking notes.", 3);
+      sounds.play("phase2", { rate: 0.65, volumeScale: 1.1 }); // boss death boom
     }
   }
 
@@ -805,6 +914,9 @@ export class Game {
       this.playerWonAttempt = false;
       this.endingTimer = 1.4;
       this.setTaunt("I will remember how you died.", 2.4);
+      sounds.play("hurt", { rate: 0.6, volumeScale: 1.15 }); // player death
+    } else {
+      sounds.play("hurt");
     }
     return true;
   }
@@ -1043,6 +1155,7 @@ export class Game {
         break;
       case "groundEruption":
         b.vx = 0;
+        sounds.play("eruption", { volumeScale: this.phase2 ? 1.15 : 1 });
         this.bossTimer = this.phase2 ? 0.55 : 0.45;
         this.shake = Math.max(this.shake, this.phase2 ? 10 : 7);
         for (let i = 0; i < 16; i++) {
@@ -1181,6 +1294,7 @@ export class Game {
 
   private onSlamLand(): void {
     this.slamLanded = true;
+    sounds.play("eruption", { rate: 0.72, volumeScale: 0.85 });
     this.shake = Math.max(this.shake, 8);
     this.burst(centerX(this.boss), FLOOR_Y - 4, "#8a8aa3", 22);
     const p = this.player;
@@ -1279,13 +1393,43 @@ export class Game {
     grad.addColorStop(1, "#232336");
     c.fillStyle = grad;
     c.fillRect(0, 0, VIEW_W, VIEW_H);
-    // Pillars + arches.
-    c.fillStyle = "#191927";
-    for (let i = 0; i < 6; i++) c.fillRect(40 + i * 170, 60, 54, FLOOR_Y - 60);
-    c.fillStyle = "#14141f";
-    for (let i = 0; i < 6; i++) c.fillRect(28 + i * 170, 44, 78, 22);
-    // Torches.
-    for (const tx of [150, 480, 810]) {
+    const bg = this.image("castleBackground");
+    if (bg) {
+      // ansimuz Old Dark Castle interior (CC0), 960x304: full width,
+      // anchored to the floor; the gradient fills the dark space above.
+      // A dark overlay keeps silhouettes and telegraph lines readable
+      // against the bright windows.
+      c.save();
+      c.imageSmoothingEnabled = true;
+      c.drawImage(bg, 0, FLOOR_Y - 304, VIEW_W, 304);
+      c.restore();
+      c.fillStyle = "rgba(7,7,16,0.46)";
+      c.fillRect(0, FLOOR_Y - 304, VIEW_W, 304);
+      // Soft fade into the darkness above the castle wall.
+      const fade = c.createLinearGradient(0, FLOOR_Y - 304, 0, FLOOR_Y - 190);
+      fade.addColorStop(0, "rgba(10,10,20,0.85)");
+      fade.addColorStop(1, "rgba(10,10,20,0)");
+      c.fillStyle = fade;
+      c.fillRect(0, FLOOR_Y - 304, VIEW_W, 114);
+      // Flickering glow over the background's wall lanterns.
+      for (const tx of [92, 572]) {
+        const flicker = Math.sin(this.time * 11 + tx) * 0.05;
+        const glow = c.createRadialGradient(tx, FLOOR_Y - 166, 4, tx, FLOOR_Y - 166, 86);
+        glow.addColorStop(0, `rgba(255,170,70,${0.2 + flicker})`);
+        glow.addColorStop(1, "rgba(255,170,70,0)");
+        c.fillStyle = glow;
+        c.fillRect(tx - 86, FLOOR_Y - 252, 172, 172);
+      }
+    } else {
+      // Fallback greybox dungeon while/if the image is unavailable.
+      // Pillars + arches.
+      c.fillStyle = "#191927";
+      for (let i = 0; i < 6; i++) c.fillRect(40 + i * 170, 60, 54, FLOOR_Y - 60);
+      c.fillStyle = "#14141f";
+      for (let i = 0; i < 6; i++) c.fillRect(28 + i * 170, 44, 78, 22);
+    }
+    // Torches (fallback dungeon only; the castle art has its own lanterns).
+    for (const tx of bg ? [] : [150, 480, 810]) {
       const flicker = Math.sin(this.time * 11 + tx) * 3;
       const glow = c.createRadialGradient(tx, 168, 4, tx, 168, 92);
       glow.addColorStop(0, "rgba(255,170,70,0.34)");
@@ -1406,6 +1550,20 @@ export class Game {
       swordLen: 38 * (this.stats.slashRange / 58),
     });
     this.ctx.globalAlpha = 1;
+    // Slash swoosh (Kenney Particle Pack), scaled with blade range.
+    if (this.slashTimer > 0) {
+      const p = this.player;
+      const size = 118 * (this.stats.slashRange / 58);
+      this.drawEffect(
+        "slashEffect",
+        centerX(p) + p.facing * (this.stats.slashRange * 0.55),
+        centerY(p) - 4,
+        size,
+        Math.sin(slashProgress * Math.PI) * 0.85,
+        (slashProgress - 0.5) * 0.8 * p.facing,
+        p.facing === -1,
+      );
+    }
     if (this.potionChannel > 0) {
       const c = this.ctx;
       c.fillStyle = "#7ee787";
@@ -1446,13 +1604,19 @@ export class Game {
       c.fillRect(px - 26, FLOOR_Y - 52, 52, 52);
       c.fillStyle = "#48486e";
       c.fillRect(px - 32, FLOOR_Y - 60, 64, 10);
-      // Floating icon orb.
+      // Floating power-up icon (Kenney Tiny Dungeon pixel art) on a dark
+      // disc; unicode glyph fallback until the image decodes.
       const bob = Math.sin(this.time * 2.4 + i) * 4;
-      c.fillStyle = chosen ? "#7ee787" : "#8f97b8";
-      c.beginPath(); c.arc(px, FLOOR_Y - 92 + bob, 15, 0, Math.PI * 2); c.fill();
-      c.fillStyle = "#10101c";
-      c.font = "bold 13px system-ui, sans-serif";
-      c.fillText(["⇈", "⚔", "»", "♥", "↔"][i] ?? "?", px, FLOOR_Y - 87 + bob);
+      c.fillStyle = "rgba(12,12,24,0.88)";
+      c.beginPath(); c.arc(px, FLOOR_Y - 92 + bob, 21, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = chosen ? "#7ee787" : "rgba(143,151,184,0.7)";
+      c.lineWidth = 2;
+      c.stroke();
+      if (!this.drawIcon(POWER_UP_ICONS[power.id], px, FLOOR_Y - 92 + bob, 36)) {
+        c.fillStyle = chosen ? "#7ee787" : "#8f97b8";
+        c.font = "bold 15px system-ui, sans-serif";
+        c.fillText(["⇈", "⚔", "»", "♥", "↔"][i] ?? "?", px, FLOOR_Y - 87 + bob);
+      }
       c.fillStyle = chosen ? "#7ee787" : "#d7d7ea";
       c.font = "bold 13.5px system-ui, sans-serif";
       c.fillText(power.name, px, FLOOR_Y - 124 + bob * 0.4);
@@ -1491,6 +1655,8 @@ export class Game {
       c.fillStyle = "rgba(126,231,135,0.18)";
       c.fillRect(this.doorX + 6, FLOOR_Y - 136, 60, 136);
     }
+    // Pixel door icon near the top of the doorway.
+    this.drawIcon("iconDoor", this.doorX + 36, FLOOR_Y - 108, 40);
     c.fillStyle = ready ? "#7ee787" : "#8f8fb0";
     c.font = "bold 15px system-ui, sans-serif";
     c.fillText("ARENA", this.doorX + 36, FLOOR_Y - 156);
@@ -1684,10 +1850,34 @@ export class Game {
       }
       c.fillStyle = "rgba(140,90,255,0.25)";
       c.fillRect(this.eruption.x, FLOOR_Y - 6, this.eruption.w, 6);
+      // Additive flames licking up between the spikes.
+      const flameAlpha = Math.sin(Math.min(1, progress) * Math.PI) * 0.5;
+      for (let i = 0; i < 9; i++) {
+        const fx = this.eruption.x + (this.eruption.w * (i + 0.5)) / 9;
+        const flicker = 0.85 + Math.sin(this.time * 17 + i * 2.3) * 0.15;
+        this.drawEffect(
+          "flameEffect", fx, FLOOR_Y - spikeH * 0.45,
+          spikeH * 1.15 * flicker, flameAlpha,
+        );
+      }
     }
 
     // Boss.
     if (this.bossState !== "dead") {
+      // Phase 2: additive flames wreathing the boss (behind the sprite,
+      // low alpha so telegraph lines stay readable).
+      if (this.phase2) {
+        for (let i = -1; i <= 1; i++) {
+          const flicker = 0.85 + Math.sin(this.time * 13 + i * 2.1) * 0.18;
+          this.drawEffect(
+            "flameEffect",
+            centerX(this.boss) + i * 26,
+            this.boss.y + this.boss.h - 42,
+            118 * flicker,
+            0.34,
+          );
+        }
+      }
       const bossSlash = this.bossState === "attack" && this.bossMove === "slashCombo"
         ? clamp(1 - this.swingTimer / 0.36, 0, 1)
         : this.bossState === "attack" &&
@@ -1698,6 +1888,20 @@ export class Game {
         slashProgress: bossSlash, flash: this.bossFlash > 0,
         telegraph: this.bossState === "telegraph", phase2: this.phase2,
       });
+      // Boss slash swoosh, dimmer than the player's so the two read apart.
+      if (this.bossState === "attack" && this.bossMove === "slashCombo" &&
+          this.swingTimer < 0.3) {
+        const swingProgress = clamp((0.3 - this.swingTimer) / 0.3, 0, 1);
+        this.drawEffect(
+          "slashEffect",
+          centerX(this.boss) + this.boss.facing * 58,
+          centerY(this.boss) - 6,
+          158,
+          Math.sin(swingProgress * Math.PI) * 0.5,
+          (swingProgress - 0.5) * 0.8 * this.boss.facing,
+          this.boss.facing === -1,
+        );
+      }
     }
 
     // Projectiles.
@@ -1709,6 +1913,11 @@ export class Game {
       c.beginPath(); c.arc(proj.x, proj.y, 24, 0, Math.PI * 2); c.fill();
       c.fillStyle = "#e6dcff";
       c.beginPath(); c.arc(proj.x, proj.y, proj.r * 0.55, 0, Math.PI * 2); c.fill();
+      // Rotating magic star (Kenney Particle Pack), additive.
+      this.drawEffect(
+        "magicEffect", proj.x, proj.y, 58, 0.75,
+        this.time * 6 + proj.x * 0.02,
+      );
     }
 
     if (this.playerHp > 0) this.drawPlayer();
@@ -1748,7 +1957,11 @@ export class Game {
     c.fillText(`HP ${Math.ceil(this.playerHp)} / ${this.stats.maxHp}`, 28, 30);
     // Potions + dash pips.
     c.font = "13px system-ui, sans-serif";
-    c.fillText(`🧪 ${"●".repeat(this.potions)}${"○".repeat(Math.max(0, 3 - this.potions))}  (Q)`, 28, 63);
+    if (this.drawIcon("iconPotion", 37, 58, 20)) {
+      c.fillText(`${"●".repeat(this.potions)}${"○".repeat(Math.max(0, 3 - this.potions))}  (Q)`, 52, 63);
+    } else {
+      c.fillText(`🧪 ${"●".repeat(this.potions)}${"○".repeat(Math.max(0, 3 - this.potions))}  (Q)`, 28, 63);
+    }
     c.fillText(`Dash ${"◆".repeat(this.dashesLeft)}${"◇".repeat(Math.max(0, this.stats.maxDashes - this.dashesLeft))}`, 150, 63);
 
     c.textAlign = "right";

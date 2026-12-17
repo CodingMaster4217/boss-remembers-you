@@ -71,6 +71,7 @@ dataset and weights — to a fresh generation 1.
 | Q | Potion — 3 per attempt, heals 20% HP over 0.5s, interrupted by damage |
 | F | Interact (pedestals, arena door, leave learning screen) |
 | Esc / P | Pause |
+| M | Mute / unmute sound |
 | R | Abandon attempt (back to prep room; boss learns nothing) |
 | Enter / click | Leave the learning screen |
 
@@ -152,20 +153,42 @@ habits and loadout.
   fairness-capped attack-choice bias once ≥150 samples exist
 - HUD: player HP, potions, dash pips, boss HP bar with phase-2 tick, generation/wins,
   chosen loadout; pause (Esc/P) and abandon attempt (R)
-- Greybox silhouette art (canvas-drawn knights, dungeon, torches), particles, screen shake,
-  damage numbers
+- CC0 art & sound (see Assets below): castle background, pixel-art power-up/potion/door
+  icons, additive slash/magic/flame effects, hit/dash/potion/door/eruption/phase-2 sounds
+  (M mutes); canvas-drawn knight silhouettes, particles, screen shake, damage numbers
 - Unit tests for the pure logic: gene evolution/budget, habit summarising, loadout math,
   attack-weight counters, MLP learning vs baseline on a synthetic pattern, labelling,
   dataset cap, save migration
 
 ## Still to implement / polish later
 
-- Real art/animation/sound (sprites, slash effects, music, hit sounds) — currently greybox
+- Knight sprite animation and music (silhouettes are still canvas-drawn; no music track yet)
 - Gamepad support and control remapping (keyboard/mouse only for MVP)
 - Playtest tuning: boss HP/damage, telegraph lengths, gene step sizes, budget curve,
   prediction bias strength
 - Extra fairness/UX: damage-direction indicator, attempt history graph of gene evolution,
   shareable "generation reached" result
+
+## Assets (free, CC0)
+
+All third-party art/audio is **CC0 / public domain** — full table in
+[CREDITS.md](CREDITS.md):
+
+- **Castle background** — ansimuz, *Gothicvania Patreon's Collection* (Old Dark Castle
+  interior), CC0 — https://opengameart.org/content/gothicvania-patreons-collection
+- **Slash / magic / flame effects** — Kenney *Particle Pack*, CC0 —
+  https://kenney.nl/assets/particle-pack
+- **Power-up, potion and door icons** — Kenney *Tiny Dungeon*, CC0 —
+  https://kenney.nl/assets/tiny-dungeon
+- **Slash, dash, door, potion sounds** — Kenney *RPG Audio*, CC0 —
+  https://kenney.nl/assets/rpg-audio
+- **Hit, hurt, eruption, phase-2 sounds** — Kenney *Impact Sounds*, CC0 —
+  https://kenney.nl/assets/impact-sounds
+
+Originals live in `assets-src/`; they are embedded as base64 data URIs in the generated
+`src/assets.ts` (the repo's snapshot push only carries UTF-8 text files). Regenerate after
+changing `assets-src/` with `python3 scripts/embed-assets.py`. Sound starts on the first
+key press/click (browser autoplay rules); **M** mutes.
 
 ## Tech
 
@@ -174,4 +197,5 @@ Code layout: `src/game.ts` (engine + rendering), `src/genes.ts` (genome/evolutio
 `src/habits.ts` (tracking/observations/taunts), `src/loadout.ts` (power-ups),
 `src/bossAI.ts` (attack weights/tuning + prediction bias), `src/predictor.ts` (action
 logging, features, baseline, training/evaluation), `src/mlp.ts` (from-scratch MLP),
+`src/assets.ts` (generated embedded CC0 assets), `src/audio.ts` (sound bank),
 `src/main.ts` (boot). Pure logic is unit-tested in `tests/`.
