@@ -136,12 +136,12 @@ habits and loadout.
 - Prep room: 5 pedestals (F/click), exactly-3 rule enforced by the door, training dummy,
   loadout changeable after every attempt, locked during the fight
 - Player kit: run, jump, double jump (power-up), dash with i-frames resetting on ground (0.1s cooldown between dashes),
-  single slash (faint reach indicator shows exact hit distance, extending with Long Blade),
+  single slash (sword visual lengthens with Long Blade),
   3 interruptible 0.5s potions healing 20%
 - Arena: flat floor + 2 side platforms (one-way: jump up through them, land on top;
   both player and boss can land on them)
 - Boss: all 7 telegraphed attacks + phase 2 at ~50% HP (stat boost, aerial slam,
-  projectile barrage, enrage visual), habit/loadout taunts, telegraph danger zones
+  projectile barrage, enrage visual), habit/loadout taunts, extending-line telegraphs (red line reaches max reach = attack fires)
 - Learning: full habit tracking (incl. loadout), 8-gene genome with fitness, mutation,
   trade-off budget and generation-18 cap; genes visibly drive behaviour
 - Learning screen between attempts (observations + gene changes + move-prediction

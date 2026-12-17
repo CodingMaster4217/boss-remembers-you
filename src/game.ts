@@ -212,6 +212,7 @@ export class Game {
   private willPunishHeal = false;
   private healReactionTimer = 0;
   private quickTelegraph = false;
+  private telegraphTotal = 0.45;
 
   private projectiles: Projectile[] = [];
   private particles: Particle[] = [];
@@ -874,6 +875,7 @@ export class Game {
     this.quickTelegraph = quick;
     const scale = (this.phase2 ? 0.9 : 1) * (quick ? 0.62 : 1);
     this.bossTimer = TELEGRAPH_SEC[move] * scale;
+    this.telegraphTotal = this.bossTimer;
     this.boss.vx = 0;
     this.attackHitDone = false;
     this.feintStage = 0;
@@ -1393,42 +1395,7 @@ export class Game {
     c.restore();
   }
 
-  /**
-   * Slash-reach indicator: a faint band showing exactly how far the
-   * normal attack hits in the facing direction. It uses the real
-   * hitbox (stats.slashRange), so Long Blade visibly extends it by 40%
-   * — in the prep room too, the moment the pedestal is chosen.
-   */
-  private drawSlashRangeIndicator(): void {
-    const c = this.ctx;
-    const p = this.player;
-    const range = this.stats.slashRange;
-    const startX = p.facing === 1 ? p.x + p.w - 6 : p.x + 6;
-    const endX = startX + p.facing * range;
-    const x = Math.min(startX, endX);
-    const y = p.y - 12;
-    const h = p.h + 24;
-    const active = this.slashTimer > 0;
-    c.save();
-    c.fillStyle = active ? "rgba(160,220,255,0.22)" : "rgba(160,220,255,0.07)";
-    c.fillRect(x, y, range, h);
-    c.strokeStyle = active ? "rgba(190,235,255,0.9)" : "rgba(160,220,255,0.4)";
-    c.lineWidth = active ? 2 : 1.5;
-    c.setLineDash([5, 4]);
-    c.strokeRect(x, y, range, h);
-    c.setLineDash([]);
-    // Bright end tick = the furthest point the slash can hit.
-    c.strokeStyle = active ? "#eaf7ff" : "rgba(190,235,255,0.85)";
-    c.lineWidth = 3;
-    c.beginPath();
-    c.moveTo(endX, y);
-    c.lineTo(endX, y + h);
-    c.stroke();
-    c.restore();
-  }
-
   private drawPlayer(): void {
-    this.drawSlashRangeIndicator();
     const blink = this.iframes > 0 && this.dashTimer <= 0 && Math.floor(this.time * 16) % 2 === 0;
     if (blink && this.playerHp > 0) this.ctx.globalAlpha = 0.45;
     const slashProgress = this.slashTimer > 0 ? 1 - this.slashTimer / 0.14 : 0;
@@ -1539,50 +1506,148 @@ export class Game {
     const c = this.ctx;
     this.drawPlatforms();
 
-    // Telegraph danger zones.
-    if (this.bossState === "telegraph" || (this.bossState === "attack" && this.bossMove === "sweep")) {
+    // Telegraph: a red line extends toward the attack's max reach as the
+    // wind-up progresses — when the line reaches full length, the boss
+    // attacks. A faint full-length guide shows where "full" is.
+    if (this.bossState === "telegraph") {
       const b = this.boss;
-      c.fillStyle = "rgba(255,60,60,0.16)";
-      if (this.bossMove === "sweep") {
-        c.fillRect(Math.min(centerX(b), centerX(b) + b.facing * 150), FLOOR_Y - 46, 150, 46);
-      } else if (this.bossMove === "lunge" || this.bossMove === "healPunish") {
-        c.fillRect(Math.min(centerX(b), centerX(b) + b.facing * 330), b.y + 8, 330, b.h - 8);
-      } else if (this.bossMove === "groundEruption") {
-        // Locked eruption zone: ~65% of the arena (75% in phase 2).
-        c.fillRect(this.eruption.x, FLOOR_Y - this.eruption.height, this.eruption.w, this.eruption.height);
-        c.strokeStyle = "rgba(255,90,90,0.75)";
+      const progress = clamp(1 - this.bossTimer / Math.max(0.01, this.telegraphTotal), 0, 1);
+      const bx = centerX(b);
+      const by = centerY(b);
+      // Extending line from (x,y) in direction dir, up to maxLen.
+      const extendLine = (x: number, y: number, dir: number, maxLen: number, width = 5) => {
+        c.strokeStyle = "rgba(255,70,70,0.18)";
         c.lineWidth = 2;
-        c.setLineDash([8, 6]);
-        c.strokeRect(this.eruption.x, FLOOR_Y - this.eruption.height, this.eruption.w, this.eruption.height);
+        c.beginPath(); c.moveTo(x, y); c.lineTo(x + dir * maxLen, y); c.stroke();
+        c.strokeStyle = "#ff4040";
+        c.lineWidth = width;
+        c.lineCap = "round";
+        c.beginPath(); c.moveTo(x, y); c.lineTo(x + dir * maxLen * progress, y); c.stroke();
+        // Bright tip = how far the wind-up has charged.
+        c.fillStyle = "#ffd2d2";
+        c.beginPath(); c.arc(x + dir * maxLen * progress, y, width * 0.9, 0, Math.PI * 2); c.fill();
+      };
+      // Extending line at an angle (projectiles / barrage / slam aim).
+      const extendRay = (x: number, y: number, angle: number, maxLen: number, width = 4) => {
+        c.strokeStyle = "rgba(255,70,70,0.16)";
+        c.lineWidth = 2;
+        c.setLineDash([6, 7]);
+        c.beginPath(); c.moveTo(x, y);
+        c.lineTo(x + Math.cos(angle) * maxLen, y + Math.sin(angle) * maxLen); c.stroke();
         c.setLineDash([]);
-        // Cracks gathering along the floor.
-        c.strokeStyle = "rgba(255,120,120,0.8)";
-        c.lineWidth = 2;
-        for (let i = 0; i < 12; i++) {
-          const cx = this.eruption.x + (this.eruption.w * (i + 0.5)) / 12;
-          c.beginPath();
-          c.moveTo(cx - 14, FLOOR_Y - 2);
-          c.lineTo(cx, FLOOR_Y - 10 - (i % 3) * 4);
-          c.lineTo(cx + 14, FLOOR_Y - 2);
-          c.stroke();
-        }
-      } else if (this.bossMove === "slashCombo" || this.bossMove === "feint") {
+        c.strokeStyle = "#ff4040";
+        c.lineWidth = width;
+        c.lineCap = "round";
+        c.beginPath(); c.moveTo(x, y);
+        c.lineTo(x + Math.cos(angle) * maxLen * progress, y + Math.sin(angle) * maxLen * progress);
+        c.stroke();
+        c.fillStyle = "#ffd2d2";
         c.beginPath();
-        c.arc(centerX(b), centerY(b), 102, b.facing === 1 ? -1.1 : Math.PI - 1.1,
-          b.facing === 1 ? 1.1 : Math.PI + 1.1);
-        c.lineTo(centerX(b), centerY(b));
+        c.arc(x + Math.cos(angle) * maxLen * progress, y + Math.sin(angle) * maxLen * progress,
+          width * 0.9, 0, Math.PI * 2);
         c.fill();
+      };
+
+      switch (this.bossMove) {
+        case "sweep":
+          // Ground line extends to sweep reach.
+          extendLine(bx, FLOOR_Y - 8, b.facing, 150, 6);
+          break;
+        case "lunge":
+        case "healPunish":
+          // Charge line extends in the facing direction.
+          extendLine(bx, by, b.facing, 330, 6);
+          break;
+        case "slashCombo":
+        case "feint": {
+          // Arc sweeps around to full swing angle as the wind-up charges.
+          const startAngle = b.facing === 1 ? -1.1 : Math.PI + 1.1;
+          const sweepAngle = (b.facing === 1 ? 1 : -1) * 2.2;
+          c.strokeStyle = "rgba(255,70,70,0.18)";
+          c.lineWidth = 2;
+          c.beginPath(); c.arc(bx, by, 102, startAngle, startAngle + sweepAngle, b.facing !== 1); c.stroke();
+          c.strokeStyle = "#ff4040";
+          c.lineWidth = 5;
+          c.lineCap = "round";
+          c.beginPath();
+          c.arc(bx, by, 102, startAngle, startAngle + sweepAngle * progress, b.facing !== 1);
+          c.stroke();
+          const tipAngle = startAngle + sweepAngle * progress;
+          c.fillStyle = "#ffd2d2";
+          c.beginPath();
+          c.arc(bx + Math.cos(tipAngle) * 102, by + Math.sin(tipAngle) * 102, 5, 0, Math.PI * 2);
+          c.fill();
+          break;
+        }
+        case "projectile": {
+          const angle = Math.atan2(centerY(this.player) - (b.y + 34), centerX(this.player) - bx);
+          const dist = Math.hypot(centerX(this.player) - bx, centerY(this.player) - (b.y + 34));
+          extendRay(bx + b.facing * 30, b.y + 34, angle, Math.max(120, dist), 4);
+          break;
+        }
+        case "barrage": {
+          const baseAngle = Math.atan2(centerY(this.player) - (b.y + 34), centerX(this.player) - bx);
+          for (const spread of [-0.26, 0, 0.26]) {
+            extendRay(bx + b.facing * 30, b.y + 34, baseAngle + spread, 340, 3.5);
+          }
+          break;
+        }
+        case "aerialSlam": {
+          // Aim line extends toward the player; ring fills at their feet.
+          const angle = Math.atan2(centerY(this.player) - by, centerX(this.player) - bx);
+          const dist = Math.hypot(centerX(this.player) - bx, centerY(this.player) - by);
+          extendRay(bx, by, angle, Math.max(140, dist), 5);
+          c.strokeStyle = "rgba(255,70,70,0.5)";
+          c.lineWidth = 2;
+          c.beginPath();
+          c.ellipse(centerX(this.player), FLOOR_Y - 3, 105, 12, 0, 0, Math.PI * 2);
+          c.stroke();
+          c.fillStyle = "rgba(255,60,60,0.28)";
+          c.beginPath();
+          c.ellipse(centerX(this.player), FLOOR_Y - 3, 105 * progress, 12 * progress, 0, 0, Math.PI * 2);
+          c.fill();
+          break;
+        }
+        case "groundEruption": {
+          // Red line spreads along the floor from the boss to both zone
+          // edges; when it reaches the edges, the spikes erupt.
+          const left = this.eruption.x;
+          const right = this.eruption.x + this.eruption.w;
+          c.strokeStyle = "rgba(255,70,70,0.2)";
+          c.lineWidth = 2;
+          c.setLineDash([8, 6]);
+          c.strokeRect(left, FLOOR_Y - this.eruption.height, this.eruption.w, this.eruption.height);
+          c.setLineDash([]);
+          extendLine(bx, FLOOR_Y - 6, -1, bx - left, 6);
+          extendLine(bx, FLOOR_Y - 6, 1, right - bx, 6);
+          // Cracks appear where the line has already reached.
+          c.strokeStyle = "rgba(255,120,120,0.85)";
+          c.lineWidth = 2;
+          for (let i = 0; i < 12; i++) {
+            const cx = left + (this.eruption.w * (i + 0.5)) / 12;
+            if (Math.abs(cx - bx) > Math.max(bx - left, right - bx) * progress) continue;
+            c.beginPath();
+            c.moveTo(cx - 14, FLOOR_Y - 2);
+            c.lineTo(cx, FLOOR_Y - 10 - (i % 3) * 4);
+            c.lineTo(cx + 14, FLOOR_Y - 2);
+            c.stroke();
+          }
+          break;
+        }
       }
-      c.fillStyle = "#ff5a5a";
-      c.font = "bold 30px system-ui, sans-serif";
-      c.textAlign = "center";
-      c.fillText("!", centerX(b), b.y - 26 + Math.sin(this.time * 14) * 2);
     }
+    // Aerial slam landing marker while airborne: outline ring + drop line.
     if (this.bossState === "attack" && this.bossMove === "aerialSlam" && !this.boss.grounded) {
-      c.fillStyle = "rgba(255,60,60,0.25)";
+      const b = this.boss;
+      c.strokeStyle = "rgba(255,80,80,0.8)";
+      c.lineWidth = 2.5;
       c.beginPath();
-      c.ellipse(centerX(this.boss), FLOOR_Y - 3, 105, 12, 0, 0, Math.PI * 2);
-      c.fill();
+      c.ellipse(centerX(b), FLOOR_Y - 3, 105, 12, 0, 0, Math.PI * 2);
+      c.stroke();
+      c.strokeStyle = "rgba(255,80,80,0.45)";
+      c.setLineDash([5, 6]);
+      c.beginPath(); c.moveTo(centerX(b), b.y + b.h); c.lineTo(centerX(b), FLOOR_Y); c.stroke();
+      c.setLineDash([]);
     }
     // Sweep arc while active.
     if (this.bossState === "attack" && this.bossMove === "sweep") {
