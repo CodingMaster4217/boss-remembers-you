@@ -39,6 +39,14 @@ import {
   type PredictionSummary,
 } from "./predictor";
 import {
+  bossCast,
+  bossEnraged,
+  bossHurt,
+  bossIdle,
+  bossLeap,
+  bossLunge,
+  bossSlash,
+  bossSweep,
   castleBackground,
   flameEffect,
   iconDoor,
@@ -179,6 +187,14 @@ const IMAGE_SOURCES = {
   playerSlashStrike,
   playerHurt,
   playerKneel,
+  bossIdle,
+  bossSlash,
+  bossLunge,
+  bossSweep,
+  bossCast,
+  bossLeap,
+  bossEnraged,
+  bossHurt,
 } as const;
 type ImageId = keyof typeof IMAGE_SOURCES;
 
@@ -1569,6 +1585,53 @@ export class Game {
     return true;
   }
 
+  /**
+   * Boss sprite from Aadi's Nano Banana sheet (pure black, white eyes,
+   * facing left in the art). Pose follows boss state/move; telegraph
+   * glow and phase-2 flames are drawn by the caller. Falls back to the
+   * drawn knight until the image decodes.
+   */
+  private drawBossSprite(): boolean {
+    let id: ImageId = this.phase2 || this.phase3 ? "bossEnraged" : "bossIdle";
+    if (this.bossFlash > 0) id = "bossHurt";
+    else if (this.bossState === "telegraph") {
+      id = this.bossMove === "projectile" || this.bossMove === "barrage" ||
+        this.bossMove === "groundEruption" ? "bossCast" : "bossEnraged";
+    } else if (this.bossState === "attack") {
+      id = this.bossMove === "slashCombo" ? "bossSlash"
+        : this.bossMove === "sweep" ? "bossSweep"
+        : this.bossMove === "aerialSlam" ? "bossLeap"
+        : this.bossMove === "projectile" || this.bossMove === "barrage" ||
+            this.bossMove === "groundEruption" ? "bossCast"
+        : "bossLunge"; // lunge / feint / healPunish
+    }
+    const img = this.image(id);
+    if (!img) return false;
+    const c = this.ctx;
+    const b = this.boss;
+    const targetH = 118;
+    const scale = targetH / 160; // idle frame height in the sliced sheet
+    const w = img.naturalWidth * scale;
+    const h = img.naturalHeight * scale;
+    c.save();
+    c.translate(centerX(b), b.y + b.h);
+    c.scale(-b.facing, 1); // art faces left
+    if (this.bossState === "telegraph") {
+      c.fillStyle = "rgba(255,60,60,0.14)";
+      c.beginPath(); c.ellipse(0, -52, 62, 56, 0, 0, Math.PI * 2); c.fill();
+    }
+    if (this.phase3) {
+      c.strokeStyle = "rgba(190,120,255,0.7)";
+      c.lineWidth = 2;
+      c.beginPath();
+      c.ellipse(0, -54, 52 + Math.sin(this.time * 9) * 4, 58, 0, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.drawImage(img, -w / 2, -h, w, h);
+    c.restore();
+    return true;
+  }
+
   private drawKnight(b: Body, opts: {
     body: string; eyes: string; sword: string; boss?: boolean;
     slashProgress: number; flash: boolean; telegraph?: boolean; phase2?: boolean;
@@ -1987,11 +2050,13 @@ export class Game {
         : this.bossState === "attack" &&
             (this.bossMove === "lunge" || this.bossMove === "feint" || this.bossMove === "groundEruption")
           ? 0.85 : 0;
-      this.drawKnight(this.boss, {
-        body: "#05050a", eyes: "#ffffff", sword: "#d8d8f0", boss: true,
-        slashProgress: bossSlash, flash: this.bossFlash > 0,
-        telegraph: this.bossState === "telegraph", phase2: this.phase2,
-      });
+      if (!this.drawBossSprite()) {
+        this.drawKnight(this.boss, {
+          body: "#05050a", eyes: "#ffffff", sword: "#d8d8f0", boss: true,
+          slashProgress: bossSlash, flash: this.bossFlash > 0,
+          telegraph: this.bossState === "telegraph", phase2: this.phase2,
+        });
+      }
       // Boss slash swoosh, dimmer than the player's so the two read apart.
       if (this.bossState === "attack" && this.bossMove === "slashCombo" &&
           this.swingTimer < 0.3) {

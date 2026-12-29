@@ -52,6 +52,16 @@ ASSETS = [
     ("playerSlashStrike", "player-slash-strike.png", "image/png"),
     ("playerHurt", "player-hurt.png", "image/png"),
     ("playerKneel", "player-kneel.png", "image/png"),
+    # Boss poses sliced from Aadi's Nano Banana sprite sheet
+    # (assets-src/boss-sheet-source.jpg), kept pure black with white eyes.
+    ("bossIdle", "boss-idle.png", "image/png"),
+    ("bossSlash", "boss-slash.png", "image/png"),
+    ("bossLunge", "boss-lunge.png", "image/png"),
+    ("bossSweep", "boss-sweep.png", "image/png"),
+    ("bossCast", "boss-cast.png", "image/png"),
+    ("bossLeap", "boss-leap.png", "image/png"),
+    ("bossEnraged", "boss-enraged.png", "image/png"),
+    ("bossHurt", "boss-hurt.png", "image/png"),
     ("slashSound", "slash.ogg", "audio/ogg"),
     ("dashSound", "dash.ogg", "audio/ogg"),
     ("doorSound", "door.ogg", "audio/ogg"),
