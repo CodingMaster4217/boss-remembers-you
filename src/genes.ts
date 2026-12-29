@@ -36,9 +36,7 @@ export const GENE_LABELS: Record<GeneId, string> = {
 };
 
 export const GENE_MIN = 0.05;
-export const GENE_MAX = 0.95;
-/** Adaptation stops growing after this generation (fairness cap). */
-export const GENERATION_CAP = 18;
+export const GENE_MAX = 1;
 
 export function startingGenome(): Genome {
   return {
@@ -63,12 +61,44 @@ export function geneSum(g: Genome): number {
 
 /**
  * Shared trade-off budget: the total gene sum the boss may hold.
- * Grows each generation, then hard-caps at generation 18, so the boss
- * must specialise (trade one strength for another) instead of maxing all.
+ * Grows every generation with NO cap (Aadi's call, Dec 29 2026: the boss
+ * evolves indefinitely and eventually becomes impossible to beat). Early
+ * on the budget forces specialisation; once it passes the maximum gene
+ * sum (8 genes x 1.0, around generation 18) every gene can max out, and
+ * ascension scaling (below) keeps the boss growing past that.
  */
 export function geneBudget(generation: number): number {
-  const gen = Math.min(Math.max(1, generation), GENERATION_CAP);
-  return 3.4 + (gen - 1) * 0.28; // gen 1: 3.40 … gen 10: 5.92 … gen 18+: 8.16
+  const gen = Math.max(1, generation);
+  return 3.4 + (gen - 1) * 0.28; // gen 1: 3.40 … gen 10: 5.92 … gen 18: 8.16 … forever
+}
+
+/** Generation after which raw-stat ascension scaling kicks in. */
+export const ASCENSION_START_GEN = 12;
+
+export interface AscensionScale {
+  hpMultiplier: number;
+  damageMultiplier: number;
+  speedMultiplier: number;
+  decisionMultiplier: number; // >1 = decides faster
+  telegraphScale: number; // <1 = shorter telegraphs (floor 0.45)
+}
+
+/**
+ * Indefinite post-gene growth: from generation 13 on, HP and damage
+ * compound every generation with no cap, so the boss eventually becomes
+ * mathematically impossible to beat — that is the point of the game.
+ * Speed/decision/telegraph pressure also keep rising (telegraphs floor
+ * at 45% so attacks stay readable even when they are lethal).
+ */
+export function ascensionScale(generation: number): AscensionScale {
+  const extra = Math.max(0, Math.floor(generation) - ASCENSION_START_GEN);
+  return {
+    hpMultiplier: Math.pow(1.06, extra),
+    damageMultiplier: Math.pow(1.05, extra),
+    speedMultiplier: 1 + 0.012 * extra,
+    decisionMultiplier: 1 + 0.02 * extra,
+    telegraphScale: Math.max(0.45, Math.pow(0.97, extra)),
+  };
 }
 
 /** How well each gene performed / how relevant it was this attempt, 0..1. */
@@ -142,8 +172,6 @@ export function evolveGenome(
   rng: () => number = Math.random,
 ): EvolutionResult {
   const fitness = geneFitness(habits);
-  const capped = generation >= GENERATION_CAP;
-  const step = capped ? 0.5 : 1; // past the cap, changes halve: it plateaus
   const next = { ...genome };
 
   for (const id of GENE_IDS) {
@@ -151,38 +179,39 @@ export function evolveGenome(
     if (id === "preferredRange") {
       // Drift toward the distance the player actually fights at.
       const target = 0.1 + fit * 0.8;
-      next[id] = clampGene(genome[id] + (target - genome[id]) * 0.35 * step);
+      next[id] = clampGene(genome[id] + (target - genome[id]) * 0.35);
     } else if (fit >= 0.55) {
-      next[id] = clampGene(genome[id] + (fit - 0.4) * 0.16 * step);
+      next[id] = clampGene(genome[id] + (fit - 0.4) * 0.16);
     } else if (fit <= 0.3) {
-      next[id] = clampGene(genome[id] - 0.03 * step);
+      next[id] = clampGene(genome[id] - 0.03);
     }
     // Mutation: ~10% per gene, more likely for weak genes.
     const mutationChance = fit <= 0.3 ? 0.22 : 0.1;
     if (rng() < mutationChance) {
-      next[id] = clampGene(next[id] + (rng() - 0.5) * 0.16 * step);
+      next[id] = clampGene(next[id] + (rng() - 0.5) * 0.16);
     }
   }
 
   // Loadout counters nudge the relevant genes directly.
   if (!habits.loadout.includes("doubleJump")) {
-    next.aggression = clampGene(next.aggression + 0.03 * step); // ground pressure / sweeps
+    next.aggression = clampGene(next.aggression + 0.03); // ground pressure / sweeps
   }
   if (habits.loadout.includes("extraDash")) {
-    next.feintChance = clampGene(next.feintChance + 0.05 * step);
+    next.feintChance = clampGene(next.feintChance + 0.05);
   }
   if (habits.loadout.includes("range")) {
-    next.preferredRange = clampGene(next.preferredRange + 0.06 * step);
+    next.preferredRange = clampGene(next.preferredRange + 0.06);
   }
   if (airTimeRatio(habits) > 0.45) {
-    next.aimLead = clampGene(next.aimLead + 0.04 * step);
+    next.aimLead = clampGene(next.aimLead + 0.04);
   }
   if (slashAccuracy(habits) > 0.6 && habits.slashes >= 8) {
-    next.dodgePunish = clampGene(next.dodgePunish + 0.04 * step);
+    next.dodgePunish = clampGene(next.dodgePunish + 0.04);
   }
 
   // Trade-off budget: if over, shave the excess off proportionally,
-  // protecting the fittest gene a little. This is the fairness core.
+  // protecting the fittest gene a little. Early generations must
+  // specialise; the budget outgrows the gene maximum around gen 18.
   const budget = geneBudget(generation + 1);
   // Iterate: clamping at GENE_MIN can leave a residue to redistribute.
   for (let pass = 0; pass < 8 && geneSum(next) > budget + 1e-9; pass++) {
@@ -211,17 +240,21 @@ export function evolveGenome(
   return { genome: next, changes, nextGeneration: generation + 1 };
 }
 
-/** Derived boss behaviour numbers from genes (kept pure + testable). */
-export function bossDerivedStats(g: Genome, phase2: boolean) {
+/** Derived boss behaviour numbers from genes + ascension (pure + testable). */
+export function bossDerivedStats(g: Genome, phase2: boolean, generation = 1) {
   const boost = phase2 ? 1.15 : 1;
+  const asc = ascensionScale(generation);
   return {
-    moveSpeed: (125 + g.aggression * 115) * boost,
-    decisionIntervalSec: Math.max(0.28, (1.15 - g.aggression * 0.75) / boost),
+    moveSpeed: (125 + g.aggression * 115) * boost * asc.speedMultiplier,
+    decisionIntervalSec: Math.max(
+      0.12,
+      (1.15 - g.aggression * 0.75) / boost / asc.decisionMultiplier,
+    ),
     preferredDistance: 90 + g.preferredRange * 260,
     comboSwings: 2 + Math.round(g.comboLength * 3), // 2..5
     /** Fraction of boss HP at which phase 2 triggers (0.40..0.65). */
     phase2Threshold: 0.4 + g.phase2Trigger * 0.25,
     aimLeadFactor: g.aimLead,
-    damageMultiplier: phase2 ? 1.1 : 1,
+    damageMultiplier: (phase2 ? 1.1 : 1) * asc.damageMultiplier,
   };
 }

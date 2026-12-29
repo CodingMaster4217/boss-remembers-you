@@ -6,6 +6,7 @@ import {
   BOSS_MAX_HP,
 } from "./bossAI";
 import {
+  ascensionScale,
   bossDerivedStats,
   evolveGenome,
   startingGenome,
@@ -232,6 +233,7 @@ export class Game {
   // Boss.
   private boss: Body = this.freshBoss();
   private bossHp = BOSS_MAX_HP;
+  private bossMaxHp = BOSS_MAX_HP; // grows with ascension past gen 12
   private bossState: BossState = "idle";
   private bossTimer = 0;
   private bossMove: BossMoveId = "slashCombo";
@@ -454,7 +456,7 @@ export class Game {
       bossVx: this.boss.vx,
       phase2: this.phase2,
       playerHpFrac: this.playerHp / this.stats.maxHp,
-      bossHpFrac: this.bossHp / BOSS_MAX_HP,
+      bossHpFrac: this.bossHp / this.bossMaxHp,
       potionsLeft: this.potions,
       dashesLeft: this.dashesLeft,
       playerHealing: this.potionChannel > 0,
@@ -534,7 +536,8 @@ export class Game {
     this.dashCooldown = 0;
     this.doubleJumpUsed = false;
     this.boss = this.freshBoss();
-    this.bossHp = BOSS_MAX_HP;
+    this.bossMaxHp = Math.round(BOSS_MAX_HP * ascensionScale(this.generation).hpMultiplier);
+    this.bossHp = this.bossMaxHp;
     this.phase2 = false;
     this.bossState = "intro";
     this.bossTimer = 1.5;
@@ -859,12 +862,12 @@ export class Game {
     this.habits.damageToBoss += amount;
     this.spawnText(centerX(this.boss), this.boss.y - 14, `${Math.round(amount)}`, "#ffffff");
     this.burst(centerX(this.boss), centerY(this.boss), "#e8e8ff", 5);
-    const derived = bossDerivedStats(this.genome, this.phase2);
+    const derived = bossDerivedStats(this.genome, this.phase2, this.generation);
     const triggersPhase2 = !this.phase2 && this.bossHp > 0 &&
-      this.bossHp <= BOSS_MAX_HP * derived.phase2Threshold;
+      this.bossHp <= this.bossMaxHp * derived.phase2Threshold;
     if (!triggersPhase2 && this.bossHp > 0) sounds.play("hitBoss");
     if (!this.phase2 && this.bossHp > 0 &&
-        this.bossHp <= BOSS_MAX_HP * derived.phase2Threshold) {
+        this.bossHp <= this.bossMaxHp * derived.phase2Threshold) {
       this.phase2 = true;
       this.bossState = "recover";
       this.bossTimer = 0.7;
@@ -889,7 +892,7 @@ export class Game {
   private damagePlayer(rawAmount: number, move: BossMoveId): boolean {
     if (this.screen !== "fight" || this.endingTimer >= 0) return false;
     if (this.iframes > 0 || this.dashTimer > 0 || this.playerHp <= 0) return false;
-    const amount = Math.round(rawAmount * bossDerivedStats(this.genome, this.phase2).damageMultiplier);
+    const amount = Math.round(rawAmount * bossDerivedStats(this.genome, this.phase2, this.generation).damageMultiplier);
     this.playerHp -= amount;
     this.playerFlash = 0.25;
     this.iframes = 0.75;
@@ -985,7 +988,8 @@ export class Game {
     this.bossMove = move;
     this.bossState = "telegraph";
     this.quickTelegraph = quick;
-    const scale = (this.phase2 ? 0.9 : 1) * (quick ? 0.62 : 1);
+    const scale = (this.phase2 ? 0.9 : 1) * (quick ? 0.62 : 1) *
+      ascensionScale(this.generation).telegraphScale;
     this.bossTimer = TELEGRAPH_SEC[move] * scale;
     this.telegraphTotal = this.bossTimer;
     this.boss.vx = 0;
@@ -1003,7 +1007,7 @@ export class Game {
   private updateBoss(dt: number): void {
     const b = this.boss;
     const p = this.player;
-    const derived = bossDerivedStats(this.genome, this.phase2);
+    const derived = bossDerivedStats(this.genome, this.phase2, this.generation);
     const dist = Math.abs(centerX(p) - centerX(b));
     const toPlayer: 1 | -1 = centerX(p) >= centerX(b) ? 1 : -1;
 
@@ -1103,7 +1107,7 @@ export class Game {
     b.facing = toPlayer;
     this.bossState = "attack";
     this.attackHitDone = false;
-    const derived = bossDerivedStats(this.genome, this.phase2);
+    const derived = bossDerivedStats(this.genome, this.phase2, this.generation);
 
     switch (this.bossMove) {
       case "slashCombo":
@@ -1273,7 +1277,7 @@ export class Game {
     }
 
     if (this.bossTimer <= 0 && this.bossState === "attack") {
-      const derived = bossDerivedStats(this.genome, this.phase2);
+      const derived = bossDerivedStats(this.genome, this.phase2, this.generation);
       this.bossState = "recover";
       this.bossTimer = Math.max(0.32, 0.72 - this.genome.aggression * 0.3) *
         (this.phase2 ? 0.85 : 1) * (derived.moveSpeed > 0 ? 1 : 1);
@@ -1990,7 +1994,7 @@ export class Game {
       c.fillStyle = "#3a3a55";
       c.fillRect(x, VIEW_H - 32, w, 10);
       c.fillStyle = this.phase2 ? "#ff4444" : "#b8b8d8";
-      c.fillRect(x, VIEW_H - 32, w * clamp(this.bossHp / BOSS_MAX_HP, 0, 1), 10);
+      c.fillRect(x, VIEW_H - 32, w * clamp(this.bossHp / this.bossMaxHp, 0, 1), 10);
       // Phase-2 threshold tick.
       const threshold = bossDerivedStats(this.genome, false).phase2Threshold;
       c.fillStyle = "#ffd479";
@@ -2032,7 +2036,10 @@ export class Game {
     c.fillStyle = "#d7d7ea";
     c.font = "15px system-ui, sans-serif";
     c.fillText(
-      `Score: ${this.wins} win${this.wins === 1 ? "" : "s"} · survived to generation ${this.generation} · ${this.attempts} attempts`,
+      `Score: ${this.wins} win${this.wins === 1 ? "" : "s"} · survived to generation ${this.generation} · ${this.attempts} attempts` +
+        (this.generation > 12
+          ? ` · ascension HP ×${ascensionScale(this.generation).hpMultiplier.toFixed(1)} dmg ×${ascensionScale(this.generation).damageMultiplier.toFixed(1)}`
+          : ""),
       VIEW_W / 2, 118,
     );
 

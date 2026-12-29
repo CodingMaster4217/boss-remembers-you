@@ -5,7 +5,7 @@ import {
   geneBudget,
   geneSum,
   startingGenome,
-  GENERATION_CAP,
+  ascensionScale,
   GENE_MAX,
   GENE_MIN,
   GENE_IDS,
@@ -19,12 +19,26 @@ function seeded(values: number[]): () => number {
 }
 
 describe("gene budget", () => {
-  it("grows per generation and hard-caps at generation 18", () => {
+  it("grows per generation with no cap (indefinite evolution)", () => {
     expect(geneBudget(1)).toBeLessThan(geneBudget(5));
     expect(geneBudget(5)).toBeLessThan(geneBudget(10));
     expect(geneBudget(10)).toBeLessThan(geneBudget(18));
-    expect(geneBudget(18)).toBe(geneBudget(30));
-    expect(GENERATION_CAP).toBe(18);
+    expect(geneBudget(18)).toBeLessThan(geneBudget(30));
+    expect(geneBudget(30)).toBeLessThan(geneBudget(100));
+    // Budget eventually outgrows the maximum possible gene sum.
+    expect(geneBudget(30)).toBeGreaterThan(8 * GENE_MAX);
+  });
+
+  it("ascension scaling is flat to gen 12, then compounds forever", () => {
+    expect(ascensionScale(1).hpMultiplier).toBe(1);
+    expect(ascensionScale(12).damageMultiplier).toBe(1);
+    expect(ascensionScale(13).hpMultiplier).toBeGreaterThan(1);
+    expect(ascensionScale(25).hpMultiplier).toBeGreaterThan(2);
+    expect(ascensionScale(50).damageMultiplier).toBeGreaterThan(6);
+    expect(ascensionScale(100).hpMultiplier).toBeGreaterThan(ascensionScale(50).hpMultiplier);
+    // Telegraphs shrink but stay readable.
+    expect(ascensionScale(30).telegraphScale).toBeLessThan(1);
+    expect(ascensionScale(500).telegraphScale).toBe(0.45);
   });
 
   it("starting genome fits inside the generation-1 budget", () => {

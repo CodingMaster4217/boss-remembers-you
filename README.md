@@ -83,10 +83,13 @@ dataset and weights — to a fresh generation 1.
   feint frequency, heal-punish reaction speed, dash-punish chances, and the phase-2 HP
   threshold (40–65%).
 - **Evolution:** fit genes strengthen, weak genes mutate (~10% chance each, more for weak
-  genes), and a shared **trade-off budget** caps the total gene sum — so it specialises
-  instead of maxing everything. The budget grows per generation and hard-caps around
-  **generation 18**, after which changes halve. Strategy adapts, not raw stats: every attack
-  stays telegraphed and dodgeable.
+  genes), and a shared **trade-off budget** limits the total gene sum — so early on it
+  specialises instead of maxing everything. **There is no cap:** the budget grows every
+  generation forever (past the maximum gene sum around generation 18, so eventually every
+  gene maxes), and from **generation 13** ascension scaling compounds boss HP (+6%/gen)
+  and damage (+5%/gen) with no limit, plus rising speed/decision pressure and shrinking
+  telegraphs (floored at 45% so attacks stay readable). The boss is meant to eventually
+  become impossible to beat — your score is how many generations you survive.
 
 ### Move prediction (MLP from scratch)
 
@@ -144,7 +147,8 @@ habits and loadout.
 - Boss: all 7 telegraphed attacks + phase 2 at ~50% HP (stat boost, aerial slam,
   projectile barrage, enrage visual), habit/loadout taunts, extending-line telegraphs (red line reaches max reach = attack fires)
 - Learning: full habit tracking (incl. loadout), 8-gene genome with fitness, mutation,
-  trade-off budget and generation-18 cap; genes visibly drive behaviour
+  trade-off budget with no cap + ascension HP/damage scaling from generation 13;
+  genes visibly drive behaviour, evolution never plateaus
 - Learning screen between attempts (observations + gene changes + move-prediction
   baseline-vs-MLP accuracy), wins/generation score, `localStorage` persistence,
   memory-wipe button
