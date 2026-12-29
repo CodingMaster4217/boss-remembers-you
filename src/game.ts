@@ -64,6 +64,11 @@ import {
   playerKneel,
   playerRun,
   playerRunStrip,
+  playerIdleStrip,
+  playerSlashStrip,
+  playerDashStrip,
+  playerHurtStrip,
+  playerDeathStrip,
   playerSlashStrike,
   playerSlashWindup,
   slashEffect,
@@ -183,6 +188,11 @@ const IMAGE_SOURCES = {
   playerIdle,
   playerRun,
   playerRunStrip,
+  playerIdleStrip,
+  playerSlashStrip,
+  playerDashStrip,
+  playerHurtStrip,
+  playerDeathStrip,
   playerJump,
   playerDash,
   playerSlashWindup,
@@ -1556,8 +1566,39 @@ export class Game {
    * boss). Pose follows game state; falls back to the drawn knight
    * until the image decodes. Returns true if drawn.
    */
+  /** Draw one frame of an extracted GIF strip. progress 0..1. */
+  private drawStrip(id: ImageId, frames: number, progress: number, drawH = 80): boolean {
+    const strip = this.image(id);
+    if (!strip) return false;
+    const p = this.player;
+    const c = this.ctx;
+    const frame = Math.min(frames - 1, Math.max(0, Math.floor(progress * frames)));
+    const cellW = strip.naturalWidth / frames;
+    const drawW = drawH * (cellW / strip.naturalHeight);
+    c.save();
+    c.translate(centerX(p), p.y + p.h + 2);
+    c.scale(p.facing, 1);
+    c.drawImage(strip, frame * cellW, 0, cellW, strip.naturalHeight,
+      -drawW / 2, -drawH, drawW, drawH);
+    c.restore();
+    return true;
+  }
+
   private drawPlayerSprite(): boolean {
     const p = this.player;
+    // Animated GIF strips take priority over single poses.
+    if (this.playerHp <= 0) {
+      const prog = this.endingTimer >= 0 ? clamp(1 - this.endingTimer / 1.4, 0, 1) : 1;
+      if (this.drawStrip("playerDeathStrip", 12, prog)) return true;
+    } else if (this.playerFlash > 0) {
+      if (this.drawStrip("playerHurtStrip", 8, clamp(1 - this.playerFlash / 0.25, 0, 1))) return true;
+    } else if (this.slashCooldown > 0.1) {
+      if (this.drawStrip("playerSlashStrip", 12, clamp((0.38 - this.slashCooldown) / 0.28, 0, 1))) return true;
+    } else if (this.dashTimer > 0) {
+      if (this.drawStrip("playerDashStrip", 8, clamp(1 - this.dashTimer / 0.16, 0, 1))) return true;
+    } else if (p.grounded && Math.abs(p.vx) <= 20) {
+      if (this.drawStrip("playerIdleStrip", 12, (this.time % 2.4) / 2.4)) return true;
+    }
     let id: ImageId = "playerIdle";
     if (this.playerHp <= 0) id = "playerKneel";
     else if (this.playerFlash > 0) id = "playerHurt";
