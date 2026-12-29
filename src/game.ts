@@ -40,6 +40,14 @@ import {
 } from "./predictor";
 import {
   bossCast,
+  bossIdleStrip,
+  bossWalkStrip,
+  bossSlashStrip,
+  bossLungeStrip,
+  bossCastStrip,
+  bossLeapStrip,
+  bossHurtStrip,
+  bossDeathStrip,
   bossEnraged,
   bossHurt,
   bossIdle,
@@ -207,6 +215,14 @@ const IMAGE_SOURCES = {
   bossLeap,
   bossEnraged,
   bossHurt,
+  bossIdleStrip,
+  bossWalkStrip,
+  bossSlashStrip,
+  bossLungeStrip,
+  bossCastStrip,
+  bossLeapStrip,
+  bossHurtStrip,
+  bossDeathStrip,
 } as const;
 type ImageId = keyof typeof IMAGE_SOURCES;
 
@@ -1567,17 +1583,20 @@ export class Game {
    * until the image decodes. Returns true if drawn.
    */
   /** Draw one frame of an extracted GIF strip. progress 0..1. */
-  private drawStrip(id: ImageId, frames: number, progress: number, drawH = 80): boolean {
+  private drawStrip(
+    id: ImageId, frames: number, progress: number, drawH = 80,
+    body: Body = this.player, artFacesLeft = false,
+  ): boolean {
     const strip = this.image(id);
     if (!strip) return false;
-    const p = this.player;
+    const p = body;
     const c = this.ctx;
     const frame = Math.min(frames - 1, Math.max(0, Math.floor(progress * frames)));
     const cellW = strip.naturalWidth / frames;
     const drawW = drawH * (cellW / strip.naturalHeight);
     c.save();
     c.translate(centerX(p), p.y + p.h + 2);
-    c.scale(p.facing, 1);
+    c.scale(artFacesLeft ? -p.facing : p.facing, 1);
     c.drawImage(strip, frame * cellW, 0, cellW, strip.naturalHeight,
       -drawW / 2, -drawH, drawW, drawH);
     c.restore();
@@ -1653,6 +1672,30 @@ export class Game {
    * drawn knight until the image decodes.
    */
   private drawBossSprite(): boolean {
+    // Animated GIF strips take priority over single poses.
+    const b = this.boss;
+    const strip = (id: ImageId, frames: number, prog: number) =>
+      this.drawStrip(id, frames, prog, 122, b, true);
+    if (this.bossState === "dead") {
+      const prog = this.endingTimer >= 0 ? clamp(1 - this.endingTimer / 1.4, 0, 1) : 1;
+      if (strip("bossDeathStrip", 12, prog)) return true;
+    } else if (this.bossFlash > 0) {
+      if (strip("bossHurtStrip", 8, clamp(1 - this.bossFlash / 0.12, 0, 1))) return true;
+    } else if (this.bossState === "attack") {
+      const prog = clamp(1 - this.bossTimer / 0.6, 0, 1);
+      const done =
+        this.bossMove === "slashCombo" ? strip("bossSlashStrip", 15, (this.time % 1.08) / 1.08)
+        : this.bossMove === "aerialSlam" ? strip("bossLeapStrip", 12, clamp(1 - this.bossTimer / 1.6, 0, 1))
+        : this.bossMove === "projectile" || this.bossMove === "barrage" ||
+            this.bossMove === "groundEruption" ? strip("bossCastStrip", 10, prog)
+        : this.bossMove === "sweep" ? strip("bossSlashStrip", 15, prog)
+        : strip("bossLungeStrip", 10, prog);
+      if (done) return true;
+    } else if (this.bossState === "idle" && Math.abs(b.vx) > 15) {
+      if (strip("bossWalkStrip", 10, (this.time % 1) / 1)) return true;
+    } else if (this.bossState === "idle" || this.bossState === "intro" || this.bossState === "recover") {
+      if (strip("bossIdleStrip", 12, (this.time % 2.4) / 2.4)) return true;
+    }
     let id: ImageId = this.phase2 || this.phase3 ? "bossEnraged" : "bossIdle";
     if (this.bossFlash > 0) id = "bossHurt";
     else if (this.bossState === "telegraph") {
@@ -1669,7 +1712,6 @@ export class Game {
     const img = this.image(id);
     if (!img) return false;
     const c = this.ctx;
-    const b = this.boss;
     const targetH = 118;
     const scale = targetH / 160; // idle frame height in the sliced sheet
     const w = img.naturalWidth * scale;
@@ -2090,8 +2132,8 @@ export class Game {
       }
     }
 
-    // Boss.
-    if (this.bossState !== "dead") {
+    // Boss (drawn even when dead, for the death animation).
+    {
       // Phase 2: additive flames wreathing the boss (behind the sprite,
       // low alpha so telegraph lines stay readable).
       if (this.phase2) {
