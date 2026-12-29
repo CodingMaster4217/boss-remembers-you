@@ -49,6 +49,14 @@ import {
   iconLongBlade,
   iconPotion,
   magicEffect,
+  playerDash,
+  playerHurt,
+  playerIdle,
+  playerJump,
+  playerKneel,
+  playerRun,
+  playerSlashStrike,
+  playerSlashWindup,
   slashEffect,
 } from "./assets";
 import { sounds } from "./audio";
@@ -163,6 +171,14 @@ const IMAGE_SOURCES = {
   iconLongBlade,
   iconPotion,
   iconDoor,
+  playerIdle,
+  playerRun,
+  playerJump,
+  playerDash,
+  playerSlashWindup,
+  playerSlashStrike,
+  playerHurt,
+  playerKneel,
 } as const;
 type ImageId = keyof typeof IMAGE_SOURCES;
 
@@ -1516,6 +1532,43 @@ export class Game {
     }
   }
 
+  /**
+   * Player knight from Aadi's Nano Banana sprite sheet (sliced + tinted
+   * light steel so it reads against the dark dungeon and the black
+   * boss). Pose follows game state; falls back to the drawn knight
+   * until the image decodes. Returns true if drawn.
+   */
+  private drawPlayerSprite(): boolean {
+    const p = this.player;
+    let id: ImageId = "playerIdle";
+    if (this.playerHp <= 0) id = "playerKneel";
+    else if (this.playerFlash > 0) id = "playerHurt";
+    else if (this.slashTimer > 0) {
+      id = this.slashTimer > 0.09 ? "playerSlashWindup" : "playerSlashStrike";
+    } else if (this.dashTimer > 0) id = "playerDash";
+    else if (!p.grounded) id = "playerJump";
+    else if (Math.abs(p.vx) > 20) id = "playerRun";
+    const img = this.image(id);
+    if (!img) return false;
+    const c = this.ctx;
+    const targetH = 74; // sprite height in px (body h=52, art has cloak/horns)
+    const scale = targetH / 160; // idle frame height in the sliced sheet
+    const w = img.naturalWidth * scale;
+    const h = img.naturalHeight * scale;
+    const bob = id === "playerIdle"
+      ? Math.sin(this.time * 2.4) * 1.2
+      : id === "playerRun"
+        ? Math.abs(Math.sin(this.runCycle)) * -2.5
+        : 0;
+    c.save();
+    c.translate(centerX(p), p.y + p.h + bob);
+    c.scale(p.facing, 1);
+    if (this.playerFlash > 0) c.globalAlpha = 0.85;
+    c.drawImage(img, -w / 2, -h, w, h);
+    c.restore();
+    return true;
+  }
+
   private drawKnight(b: Body, opts: {
     body: string; eyes: string; sword: string; boss?: boolean;
     slashProgress: number; flash: boolean; telegraph?: boolean; phase2?: boolean;
@@ -1592,12 +1645,14 @@ export class Game {
     const blink = this.iframes > 0 && this.dashTimer <= 0 && Math.floor(this.time * 16) % 2 === 0;
     if (blink && this.playerHp > 0) this.ctx.globalAlpha = 0.45;
     const slashProgress = this.slashTimer > 0 ? 1 - this.slashTimer / 0.14 : 0;
-    this.drawKnight(this.player, {
-      body: "#cfd6e8", eyes: "#10101c", sword: "#f2f5ff",
-      slashProgress, flash: this.playerFlash > 0,
-      // Sword visual grows with Long Blade (+40% range) to match the hitbox.
-      swordLen: 38 * (this.stats.slashRange / 58),
-    });
+    if (!this.drawPlayerSprite()) {
+      this.drawKnight(this.player, {
+        body: "#cfd6e8", eyes: "#10101c", sword: "#f2f5ff",
+        slashProgress, flash: this.playerFlash > 0,
+        // Sword visual grows with Long Blade (+40% range) to match the hitbox.
+        swordLen: 38 * (this.stats.slashRange / 58),
+      });
+    }
     this.ctx.globalAlpha = 1;
     // Slash swoosh (Kenney Particle Pack), scaled with blade range.
     if (this.slashTimer > 0) {

@@ -42,6 +42,16 @@ ASSETS = [
     ("iconLongBlade", "icon-long-blade.png", "image/png"),
     ("iconPotion", "icon-potion.png", "image/png"),
     ("iconDoor", "icon-door.png", "image/png"),
+    # Player knight poses sliced from Aadi's Nano Banana sprite sheet
+    # (assets-src/player-sheet-source.jpg), tinted light steel.
+    ("playerIdle", "player-idle.png", "image/png"),
+    ("playerRun", "player-run.png", "image/png"),
+    ("playerJump", "player-jump.png", "image/png"),
+    ("playerDash", "player-dash.png", "image/png"),
+    ("playerSlashWindup", "player-slash-windup.png", "image/png"),
+    ("playerSlashStrike", "player-slash-strike.png", "image/png"),
+    ("playerHurt", "player-hurt.png", "image/png"),
+    ("playerKneel", "player-kneel.png", "image/png"),
     ("slashSound", "slash.ogg", "audio/ogg"),
     ("dashSound", "dash.ogg", "audio/ogg"),
     ("doorSound", "door.ogg", "audio/ogg"),
