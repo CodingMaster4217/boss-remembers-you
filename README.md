@@ -85,11 +85,13 @@ dataset and weights — to a fresh generation 1.
 - **Evolution:** fit genes strengthen, weak genes mutate (~10% chance each, more for weak
   genes), and a shared **trade-off budget** limits the total gene sum — so early on it
   specialises instead of maxing everything. **There is no cap:** the budget grows every
-  generation forever (past the maximum gene sum around generation 18, so eventually every
-  gene maxes), and from **generation 13** ascension scaling compounds boss HP (+6%/gen)
-  and damage (+5%/gen) with no limit, plus rising speed/decision pressure and shrinking
-  telegraphs (floored at 45% so attacks stay readable). The boss is meant to eventually
-  become impossible to beat — your score is how many generations you survive.
+  generation forever and genes grow past 1.0, and **behavioral ascension** unlocks new
+  behaviour instead of inflating stats — feint chains (gen 13+), eruption + simultaneous
+  projectile volley (16+), teleport behind you into a combo (19+), phase 3 at 25% HP
+  (25+), extra combo swings (28+), a rising MLP prediction-bias cap, faster decisions and
+  shrinking telegraphs (floored at 45%). HP and damage never scale. The boss is meant to
+  eventually become impossible to beat because there is too much to dodge at once — your
+  score is how many generations you survive.
 
 ### Move prediction (MLP from scratch)
 
@@ -147,7 +149,7 @@ habits and loadout.
 - Boss: all 7 telegraphed attacks + phase 2 at ~50% HP (stat boost, aerial slam,
   projectile barrage, enrage visual), habit/loadout taunts, extending-line telegraphs (red line reaches max reach = attack fires)
 - Learning: full habit tracking (incl. loadout), 8-gene genome with fitness, mutation,
-  trade-off budget with no cap + ascension HP/damage scaling from generation 13;
+  trade-off budget with no cap + behavioral ascension unlocks from generation 13;
   genes visibly drive behaviour, evolution never plateaus
 - Learning screen between attempts (observations + gene changes + move-prediction
   baseline-vs-MLP accuracy), wins/generation score, `localStorage` persistence,

@@ -36,7 +36,7 @@ export const GENE_LABELS: Record<GeneId, string> = {
 };
 
 export const GENE_MIN = 0.05;
-export const GENE_MAX = 1;
+/** Genes have no upper bound: past 1.0 they keep strengthening behaviour. */
 
 export function startingGenome(): Genome {
   return {
@@ -52,7 +52,7 @@ export function startingGenome(): Genome {
 }
 
 export function clampGene(v: number): number {
-  return Math.min(GENE_MAX, Math.max(GENE_MIN, v));
+  return Math.max(GENE_MIN, v);
 }
 
 export function geneSum(g: Genome): number {
@@ -64,38 +64,53 @@ export function geneSum(g: Genome): number {
  * Grows every generation with NO cap (Aadi's call, Dec 29 2026: the boss
  * evolves indefinitely and eventually becomes impossible to beat). Early
  * on the budget forces specialisation; once it passes the maximum gene
- * sum (8 genes x 1.0, around generation 18) every gene can max out, and
- * ascension scaling (below) keeps the boss growing past that.
+ * sum (around generation 18) genes grow past 1.0, and behavioral
+ * ascension (below) keeps unlocking new behaviour past that.
  */
 export function geneBudget(generation: number): number {
   const gen = Math.max(1, generation);
   return 3.4 + (gen - 1) * 0.28; // gen 1: 3.40 … gen 10: 5.92 … gen 18: 8.16 … forever
 }
 
-/** Generation after which raw-stat ascension scaling kicks in. */
+/** Generation after which behavioral ascension unlocks start. */
 export const ASCENSION_START_GEN = 12;
 
-export interface AscensionScale {
-  hpMultiplier: number;
-  damageMultiplier: number;
-  speedMultiplier: number;
+export interface BehavioralAscension {
+  /** Extra chained feints before the punish (gen 13+, +1 every 9 gens). */
+  feintChains: number;
+  /** Projectiles fired simultaneously with ground eruption (gen 16+). */
+  volleyCount: number;
+  /** Teleport behind the player into a combo (gen 19+). */
+  teleportChance: number;
+  /** Phase 3 at 25% HP (gen 25+). */
+  phase3: boolean;
+  /** Extra combo swings beyond the gene (gen 28+, +1 every 4 gens). */
+  extraComboSwings: number;
+  /** MLP prediction-bias cap; grows past the old 1.8 fairness cap. */
+  predictionBiasCap: number;
   decisionMultiplier: number; // >1 = decides faster
   telegraphScale: number; // <1 = shorter telegraphs (floor 0.45)
 }
 
 /**
- * Indefinite post-gene growth: from generation 13 on, HP and damage
- * compound every generation with no cap, so the boss eventually becomes
- * mathematically impossible to beat — that is the point of the game.
- * Speed/decision/telegraph pressure also keep rising (telegraphs floor
- * at 45% so attacks stay readable even when they are lethal).
+ * Behavioral ascension (Aadi's call, Dec 29 2026): instead of inflating
+ * HP/damage, the boss evolves new behaviour forever — feint chains,
+ * simultaneous attacks, teleports, phase 3, longer combos, sharper
+ * move prediction, faster decisions and shorter telegraphs. Combined
+ * with genes growing past 1.0, it eventually becomes impossible to
+ * beat because there is too much to dodge at once, not because one
+ * hit kills you. HP and damage never scale.
  */
-export function ascensionScale(generation: number): AscensionScale {
-  const extra = Math.max(0, Math.floor(generation) - ASCENSION_START_GEN);
+export function behavioralAscension(generation: number): BehavioralAscension {
+  const gen = Math.max(1, Math.floor(generation));
+  const extra = Math.max(0, gen - ASCENSION_START_GEN);
   return {
-    hpMultiplier: Math.pow(1.06, extra),
-    damageMultiplier: Math.pow(1.05, extra),
-    speedMultiplier: 1 + 0.012 * extra,
+    feintChains: gen >= 13 ? 1 + Math.floor((gen - 13) / 9) : 0,
+    volleyCount: gen >= 16 ? 2 + Math.floor((gen - 16) / 8) : 0,
+    teleportChance: gen >= 19 ? Math.min(0.8, 0.25 + 0.01 * (gen - 19)) : 0,
+    phase3: gen >= 25,
+    extraComboSwings: gen >= 28 ? 1 + Math.floor((gen - 28) / 4) : 0,
+    predictionBiasCap: 1.8 + 0.06 * extra,
     decisionMultiplier: 1 + 0.02 * extra,
     telegraphScale: Math.max(0.45, Math.pow(0.97, extra)),
   };
@@ -192,6 +207,8 @@ export function evolveGenome(
     }
   }
 
+  next.preferredRange = Math.min(1, next.preferredRange); // position, not power
+
   // Loadout counters nudge the relevant genes directly.
   if (!habits.loadout.includes("doubleJump")) {
     next.aggression = clampGene(next.aggression + 0.03); // ground pressure / sweeps
@@ -243,18 +260,19 @@ export function evolveGenome(
 /** Derived boss behaviour numbers from genes + ascension (pure + testable). */
 export function bossDerivedStats(g: Genome, phase2: boolean, generation = 1) {
   const boost = phase2 ? 1.15 : 1;
-  const asc = ascensionScale(generation);
+  const asc = behavioralAscension(generation);
   return {
-    moveSpeed: (125 + g.aggression * 115) * boost * asc.speedMultiplier,
+    // Speed soft-caps so it stays readable; pressure comes from behaviour.
+    moveSpeed: Math.min(430, (125 + g.aggression * 115) * boost),
     decisionIntervalSec: Math.max(
       0.12,
       (1.15 - g.aggression * 0.75) / boost / asc.decisionMultiplier,
     ),
-    preferredDistance: 90 + g.preferredRange * 260,
-    comboSwings: 2 + Math.round(g.comboLength * 3), // 2..5
-    /** Fraction of boss HP at which phase 2 triggers (0.40..0.65). */
-    phase2Threshold: 0.4 + g.phase2Trigger * 0.25,
+    preferredDistance: 90 + Math.min(1, g.preferredRange) * 260,
+    comboSwings: 2 + Math.round(g.comboLength * 3) + asc.extraComboSwings,
+    /** Fraction of boss HP at which phase 2 triggers (0.40..0.80). */
+    phase2Threshold: Math.min(0.8, 0.4 + g.phase2Trigger * 0.25),
     aimLeadFactor: g.aimLead,
-    damageMultiplier: (phase2 ? 1.1 : 1) * asc.damageMultiplier,
+    damageMultiplier: phase2 ? 1.1 : 1, // damage never ascends
   };
 }

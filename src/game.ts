@@ -6,7 +6,7 @@ import {
   BOSS_MAX_HP,
 } from "./bossAI";
 import {
-  ascensionScale,
+  behavioralAscension,
   bossDerivedStats,
   evolveGenome,
   startingGenome,
@@ -233,12 +233,14 @@ export class Game {
   // Boss.
   private boss: Body = this.freshBoss();
   private bossHp = BOSS_MAX_HP;
-  private bossMaxHp = BOSS_MAX_HP; // grows with ascension past gen 12
+  private bossMaxHp = BOSS_MAX_HP; // HP never ascends; behaviour does
   private bossState: BossState = "idle";
   private bossTimer = 0;
   private bossMove: BossMoveId = "slashCombo";
   private bossFlash = 0;
   private phase2 = false;
+  private phase3 = false;
+  private feintChainsLeft = 0;
   private decisionTimer = 1;
   private swingIndex = 0;
   private swingTimer = 0;
@@ -536,9 +538,10 @@ export class Game {
     this.dashCooldown = 0;
     this.doubleJumpUsed = false;
     this.boss = this.freshBoss();
-    this.bossMaxHp = Math.round(BOSS_MAX_HP * ascensionScale(this.generation).hpMultiplier);
+    this.bossMaxHp = BOSS_MAX_HP;
     this.bossHp = this.bossMaxHp;
     this.phase2 = false;
+    this.phase3 = false;
     this.bossState = "intro";
     this.bossTimer = 1.5;
     this.decisionTimer = 0.8;
@@ -877,6 +880,19 @@ export class Game {
       this.burst(centerX(this.boss), centerY(this.boss), "#ff5a5a", 26);
       sounds.play("phase2");
     }
+    if (!this.phase3 && this.bossHp > 0 &&
+        behavioralAscension(this.generation).phase3 &&
+        this.bossHp <= this.bossMaxHp * 0.25) {
+      this.phase3 = true;
+      this.phase2 = true;
+      this.bossState = "recover";
+      this.bossTimer = 0.7;
+      this.boss.vx = 0;
+      this.setTaunt("I have learned everything. Now I improvise.", 2.8);
+      this.shake = Math.max(this.shake, 8);
+      this.burst(centerX(this.boss), centerY(this.boss), "#c9a7ff", 34);
+      sounds.play("phase2", { rate: 0.8 });
+    }
     if (this.bossHp <= 0) {
       this.bossHp = 0;
       this.bossState = "dead";
@@ -989,7 +1005,7 @@ export class Game {
     this.bossState = "telegraph";
     this.quickTelegraph = quick;
     const scale = (this.phase2 ? 0.9 : 1) * (quick ? 0.62 : 1) *
-      ascensionScale(this.generation).telegraphScale;
+      behavioralAscension(this.generation).telegraphScale * (this.phase3 ? 0.85 : 1);
     this.bossTimer = TELEGRAPH_SEC[move] * scale;
     this.telegraphTotal = this.bossTimer;
     this.boss.vx = 0;
@@ -1057,10 +1073,25 @@ export class Game {
                   this.habits.groundTimeSec / Math.max(1, this.habits.durationSec) > 0.85) ||
                 !this.lockedLoadout.includes("doubleJump"),
               predictedAction: this.predictedActionProbs(),
+              generation: this.generation,
             }),
             Math.random,
           );
-          this.startTelegraph(move);
+          const asc = behavioralAscension(this.generation);
+          if (asc.teleportChance > 0 && dist > 260 && Math.random() < asc.teleportChance) {
+            // Behavioral ascension: vanish and reappear behind the player.
+            this.burst(centerX(b), centerY(b), "#8a7dff", 18);
+            b.x = Math.max(8, Math.min(VIEW_W - b.w - 8, p.x - toPlayer * 120));
+            b.y = FLOOR_Y - b.h;
+            b.vx = 0; b.vy = 0; b.grounded = true;
+            b.facing = centerX(p) >= centerX(b) ? 1 : -1;
+            this.burst(centerX(b), centerY(b), "#8a7dff", 18);
+            sounds.play("dash", { rate: 0.7 });
+            this.setTaunt("Behind you.", 1.4);
+            this.startTelegraph("slashCombo", true);
+          } else {
+            this.startTelegraph(move);
+          }
         }
         break;
       }
@@ -1135,6 +1166,7 @@ export class Game {
         break;
       case "feint":
         this.feintStage = 1; // the fake-out pause
+        this.feintChainsLeft = behavioralAscension(this.generation).feintChains;
         b.vx = -toPlayer * 210;
         this.bossTimer = 0.34;
         break;
@@ -1157,8 +1189,14 @@ export class Game {
         this.swingTimer = 0;
         this.bossTimer = 0.85;
         break;
-      case "groundEruption":
+      case "groundEruption": {
         b.vx = 0;
+        // Behavioral ascension: eruption + simultaneous projectile volley.
+        const volley = behavioralAscension(this.generation).volleyCount;
+        for (let i = 0; i < volley; i++) {
+          this.fireProjectile(MOVE_DAMAGE.projectile, "projectile", (i - (volley - 1) / 2) * 0.16);
+          this.habits.projectileShots += 1;
+        }
         sounds.play("eruption", { volumeScale: this.phase2 ? 1.15 : 1 });
         this.bossTimer = this.phase2 ? 0.55 : 0.45;
         this.shake = Math.max(this.shake, this.phase2 ? 10 : 7);
@@ -1171,6 +1209,7 @@ export class Game {
           );
         }
         break;
+      }
     }
   }
 
@@ -1224,7 +1263,13 @@ export class Game {
       }
       case "feint": {
         if (this.feintStage === 1) {
-          if (this.bossTimer <= 0) {
+          if (this.bossTimer <= 0 && this.feintChainsLeft > 0 && Math.random() < 0.7) {
+            // Chained feint: fake again instead of punishing.
+            this.feintChainsLeft -= 1;
+            this.habits.feintsSeen += 1;
+            b.vx = -toPlayer * 210;
+            this.bossTimer = 0.3;
+          } else if (this.bossTimer <= 0) {
             this.feintStage = 2;
             b.facing = toPlayer;
             b.vx = toPlayer * 640;
@@ -1988,7 +2033,7 @@ export class Game {
       c.textAlign = "center";
       c.fillStyle = "#ffffff";
       c.font = "bold 17px Georgia, serif";
-      c.fillText(this.phase2 ? "THE SHADOW — ENRAGED" : "THE SHADOW", VIEW_W / 2, VIEW_H - 42);
+      c.fillText(this.phase3 ? "THE SHADOW — PHASE 3" : this.phase2 ? "THE SHADOW — ENRAGED" : "THE SHADOW", VIEW_W / 2, VIEW_H - 42);
       c.fillStyle = "rgba(0,0,0,0.55)";
       c.fillRect(x - 4, VIEW_H - 36, w + 8, 18);
       c.fillStyle = "#3a3a55";
@@ -2038,7 +2083,12 @@ export class Game {
     c.fillText(
       `Score: ${this.wins} win${this.wins === 1 ? "" : "s"} · survived to generation ${this.generation} · ${this.attempts} attempts` +
         (this.generation > 12
-          ? ` · ascension HP ×${ascensionScale(this.generation).hpMultiplier.toFixed(1)} dmg ×${ascensionScale(this.generation).damageMultiplier.toFixed(1)}`
+          ? ` · ascension: ${[
+              behavioralAscension(this.generation).feintChains > 0 ? "feint chains" : "",
+              behavioralAscension(this.generation).volleyCount > 0 ? "eruption volley" : "",
+              behavioralAscension(this.generation).teleportChance > 0 ? "teleport" : "",
+              behavioralAscension(this.generation).phase3 ? "phase 3" : "",
+            ].filter(Boolean).join(" + ")}`
           : ""),
       VIEW_W / 2, 118,
     );

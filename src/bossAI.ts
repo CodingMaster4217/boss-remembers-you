@@ -1,4 +1,4 @@
-import type { Genome } from "./genes";
+import { behavioralAscension, type Genome } from "./genes";
 import type { BossMoveId } from "./habits";
 import type { PowerUpId } from "./loadout";
 
@@ -17,6 +17,8 @@ export interface FightContext {
    * once enough data exists; biases choice, never stats.
    */
   predictedAction?: readonly number[];
+  /** Current generation; drives the prediction-bias cap. */
+  generation?: number;
 }
 
 export type AttackWeights = Record<BossMoveId, number>;
@@ -72,19 +74,24 @@ export function attackWeights(g: Genome, ctx: FightContext): AttackWeights {
     w.groundEruption *= 0.35;
   }
 
-  if (ctx.predictedAction) applyPredictionBias(w, ctx.predictedAction);
+  if (ctx.predictedAction) {
+    applyPredictionBias(w, ctx.predictedAction, behavioralAscension(ctx.generation ?? 1).predictionBiasCap);
+  }
 
   return w;
 }
 
 /**
- * Fairness-capped prediction bias: every multiplier stays within
- * [0.7, 1.8], zero weights stay zero, and telegraphs/damage/speed
- * are untouched — prediction only nudges which attack is picked.
+ * Prediction bias: multipliers stay within [0.7, cap], zero weights
+ * stay zero, and telegraphs/damage/speed are untouched — prediction
+ * only shapes which attack is picked. The cap starts at the old 1.8
+ * fairness limit and grows with behavioral ascension, so late
+ * generations genuinely read the player.
  */
 export function applyPredictionBias(
   w: AttackWeights,
   probs: readonly number[],
+  cap = 1.8,
 ): AttackWeights {
   const original = { ...w };
   const pDash = (probs[0] ?? 0) + (probs[1] ?? 0);
@@ -92,7 +99,7 @@ export function applyPredictionBias(
   const pSlash = probs[3] ?? 0;
   const pPotion = probs[4] ?? 0;
   const pNone = probs[5] ?? 0;
-  const up = (p: number, strength = 0.8): number => Math.min(1.8, 1 + strength * p);
+  const up = (p: number, strength = 0.8): number => Math.min(cap, 1 + strength * (cap - 1) * p / 0.8);
   const down = (p: number): number => Math.max(0.7, 1 - 0.3 * p);
 
   // Expects a dash -> bait it with feints, punish the landing.
@@ -121,7 +128,7 @@ export function applyPredictionBias(
   // Hard cap on the combined effect, whatever stacked up above.
   for (const move of Object.keys(w) as BossMoveId[]) {
     const base = original[move];
-    if (base > 0) w[move] = Math.min(base * 1.8, Math.max(base * 0.7, w[move]));
+    if (base > 0) w[move] = Math.min(base * cap, Math.max(base * 0.7, w[move]));
     else w[move] = 0;
   }
   return w;

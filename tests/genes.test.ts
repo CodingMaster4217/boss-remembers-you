@@ -5,8 +5,7 @@ import {
   geneBudget,
   geneSum,
   startingGenome,
-  ascensionScale,
-  GENE_MAX,
+  behavioralAscension,
   GENE_MIN,
   GENE_IDS,
 } from "../src/genes";
@@ -25,20 +24,30 @@ describe("gene budget", () => {
     expect(geneBudget(10)).toBeLessThan(geneBudget(18));
     expect(geneBudget(18)).toBeLessThan(geneBudget(30));
     expect(geneBudget(30)).toBeLessThan(geneBudget(100));
-    // Budget eventually outgrows the maximum possible gene sum.
-    expect(geneBudget(30)).toBeGreaterThan(8 * GENE_MAX);
+    // Budget eventually outgrows a gene sum of 1.0 per gene.
+    expect(geneBudget(30)).toBeGreaterThan(8);
   });
 
-  it("ascension scaling is flat to gen 12, then compounds forever", () => {
-    expect(ascensionScale(1).hpMultiplier).toBe(1);
-    expect(ascensionScale(12).damageMultiplier).toBe(1);
-    expect(ascensionScale(13).hpMultiplier).toBeGreaterThan(1);
-    expect(ascensionScale(25).hpMultiplier).toBeGreaterThan(2);
-    expect(ascensionScale(50).damageMultiplier).toBeGreaterThan(6);
-    expect(ascensionScale(100).hpMultiplier).toBeGreaterThan(ascensionScale(50).hpMultiplier);
-    // Telegraphs shrink but stay readable.
-    expect(ascensionScale(30).telegraphScale).toBeLessThan(1);
-    expect(ascensionScale(500).telegraphScale).toBe(0.45);
+  it("behavioral ascension unlocks new behaviour, never stats", () => {
+    expect(behavioralAscension(12).feintChains).toBe(0);
+    expect(behavioralAscension(13).feintChains).toBe(1);
+    expect(behavioralAscension(22).feintChains).toBe(2);
+    expect(behavioralAscension(15).volleyCount).toBe(0);
+    expect(behavioralAscension(16).volleyCount).toBeGreaterThan(0);
+    expect(behavioralAscension(18).teleportChance).toBe(0);
+    expect(behavioralAscension(19).teleportChance).toBeGreaterThan(0);
+    expect(behavioralAscension(24).phase3).toBe(false);
+    expect(behavioralAscension(25).phase3).toBe(true);
+    expect(behavioralAscension(28).extraComboSwings).toBe(1);
+    expect(behavioralAscension(60).extraComboSwings).toBeGreaterThan(5);
+    // Prediction cap and pressure keep growing; telegraphs floor readable.
+    expect(behavioralAscension(12).predictionBiasCap).toBeCloseTo(1.8);
+    expect(behavioralAscension(50).predictionBiasCap).toBeGreaterThan(4);
+    expect(behavioralAscension(500).telegraphScale).toBe(0.45);
+    // Damage never ascends.
+    const g = startingGenome();
+    expect(bossDerivedStats(g, false, 100).damageMultiplier).toBe(1);
+    expect(bossDerivedStats(g, true, 100).damageMultiplier).toBeCloseTo(1.1);
   });
 
   it("starting genome fits inside the generation-1 budget", () => {
@@ -70,7 +79,7 @@ describe("evolveGenome", () => {
       genome = result.genome;
       for (const id of GENE_IDS) {
         expect(genome[id]).toBeGreaterThanOrEqual(GENE_MIN);
-        expect(genome[id]).toBeLessThanOrEqual(GENE_MAX);
+        expect(Number.isFinite(genome[id])).toBe(true); // no upper gene cap
       }
       expect(geneSum(genome)).toBeLessThanOrEqual(geneBudget(gen + 1) + 0.02);
       expect(result.nextGeneration).toBe(gen + 1);
