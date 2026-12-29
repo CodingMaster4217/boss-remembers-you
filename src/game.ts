@@ -63,6 +63,7 @@ import {
   playerJump,
   playerKneel,
   playerRun,
+  playerRunStrip,
   playerSlashStrike,
   playerSlashWindup,
   slashEffect,
@@ -181,6 +182,7 @@ const IMAGE_SOURCES = {
   iconDoor,
   playerIdle,
   playerRun,
+  playerRunStrip,
   playerJump,
   playerDash,
   playerSlashWindup,
@@ -1563,7 +1565,25 @@ export class Game {
       id = this.slashTimer > 0.09 ? "playerSlashWindup" : "playerSlashStrike";
     } else if (this.dashTimer > 0) id = "playerDash";
     else if (!p.grounded) id = "playerJump";
-    else if (Math.abs(p.vx) > 20) id = "playerRun";
+    else if (Math.abs(p.vx) > 20) {
+      // Animated run cycle extracted from Aadi's GIF (10 frames).
+      const strip = this.image("playerRunStrip");
+      if (strip) {
+        const c = this.ctx;
+        const frame = Math.floor(this.time * 12) % 10;
+        const cellW = strip.naturalWidth / 10;
+        const drawH = 80;
+        const drawW = drawH * (cellW / strip.naturalHeight);
+        c.save();
+        c.translate(centerX(p), p.y + p.h + 2);
+        c.scale(p.facing, 1);
+        c.drawImage(strip, frame * cellW, 0, cellW, strip.naturalHeight,
+          -drawW / 2, -drawH, drawW, drawH);
+        c.restore();
+        return true;
+      }
+      id = "playerRun";
+    }
     const img = this.image(id);
     if (!img) return false;
     const c = this.ctx;
